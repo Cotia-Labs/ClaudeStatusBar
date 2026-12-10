@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class MascotCustomizerController {
     private let monitor: ClaudeActivityMonitor
+    private let pomodoro: PomodoroManager
     private let onAppearanceChange: () -> Void
     private let onParachuteTest: () -> Void
     private let onHangTest: () -> Void
@@ -15,11 +16,15 @@ final class MascotCustomizerController {
     private let onHangDurationChange: (TimeInterval) -> Void
     private let onOpenReminders: () -> Void
     private let onPreviewPose: (MascotActivity) -> Void
+    private let onEnsurePetVisible: () -> Void
+    private let onHotKeysChanged: () -> Void
+    private let onSuspendHotKeys: (Bool) -> Void
     private let onToggleHooks: () -> Bool
 
     private var window: NSWindow?
 
     init(monitor: ClaudeActivityMonitor,
+         pomodoro: PomodoroManager,
          onAppearanceChange: @escaping () -> Void,
          onParachuteTest: @escaping () -> Void,
          onHangTest: @escaping () -> Void,
@@ -29,8 +34,12 @@ final class MascotCustomizerController {
          onHangDurationChange: @escaping (TimeInterval) -> Void,
          onOpenReminders: @escaping () -> Void,
          onPreviewPose: @escaping (MascotActivity) -> Void,
+         onEnsurePetVisible: @escaping () -> Void,
+         onHotKeysChanged: @escaping () -> Void,
+         onSuspendHotKeys: @escaping (Bool) -> Void,
          onToggleHooks: @escaping () -> Bool) {
         self.monitor = monitor
+        self.pomodoro = pomodoro
         self.onAppearanceChange = onAppearanceChange
         self.onParachuteTest = onParachuteTest
         self.onHangTest = onHangTest
@@ -40,6 +49,9 @@ final class MascotCustomizerController {
         self.onHangDurationChange = onHangDurationChange
         self.onOpenReminders = onOpenReminders
         self.onPreviewPose = onPreviewPose
+        self.onEnsurePetVisible = onEnsurePetVisible
+        self.onHotKeysChanged = onHotKeysChanged
+        self.onSuspendHotKeys = onSuspendHotKeys
         self.onToggleHooks = onToggleHooks
     }
 
@@ -52,6 +64,7 @@ final class MascotCustomizerController {
 
         let view = MascotCustomizerView(
             monitor: monitor,
+            pomodoro: pomodoro,
             onAppearanceChange: onAppearanceChange,
             onParachuteTest: onParachuteTest,
             onHangTest: onHangTest,
@@ -61,6 +74,9 @@ final class MascotCustomizerController {
             onHangDurationChange: onHangDurationChange,
             onOpenReminders: onOpenReminders,
             onPreviewPose: onPreviewPose,
+            onEnsurePetVisible: onEnsurePetVisible,
+            onHotKeysChanged: onHotKeysChanged,
+            onSuspendHotKeys: onSuspendHotKeys,
             onToggleHooks: onToggleHooks
         )
         let controller = NSHostingController(rootView: view)
@@ -86,6 +102,7 @@ private enum StudioSection: String, CaseIterable, Identifiable {
     case appearance
     case behavior
     case animations
+    case shortcuts
 
     var id: String { rawValue }
 
@@ -94,6 +111,7 @@ private enum StudioSection: String, CaseIterable, Identifiable {
         case .appearance: return L("Appearance")
         case .behavior: return L("Behavior")
         case .animations: return L("Animations")
+        case .shortcuts: return L("Shortcuts")
         }
     }
 
@@ -102,6 +120,7 @@ private enum StudioSection: String, CaseIterable, Identifiable {
         case .appearance: return "paintpalette"
         case .behavior: return "slider.horizontal.3"
         case .animations: return "sparkles"
+        case .shortcuts: return "command"
         }
     }
 }
@@ -144,6 +163,7 @@ private struct AnimationPoseItem: Identifiable {
 
 private struct MascotCustomizerView: View {
     @ObservedObject var monitor: ClaudeActivityMonitor
+    @ObservedObject var pomodoro: PomodoroManager
     var onAppearanceChange: () -> Void
     var onParachuteTest: () -> Void
     var onHangTest: () -> Void
@@ -153,6 +173,9 @@ private struct MascotCustomizerView: View {
     var onHangDurationChange: (TimeInterval) -> Void
     var onOpenReminders: () -> Void
     var onPreviewPose: (MascotActivity) -> Void
+    var onEnsurePetVisible: () -> Void
+    var onHotKeysChanged: () -> Void
+    var onSuspendHotKeys: (Bool) -> Void
     var onToggleHooks: () -> Bool
 
     @State private var appearance = Preferences.mascotAppearance
@@ -169,6 +192,11 @@ private struct MascotCustomizerView: View {
     @State private var focusMinutes = Preferences.pomodoroFocusMinutes
     @State private var breakMinutes = Preferences.pomodoroBreakMinutes
     @State private var hooksConnected = ClaudeHooksInstaller.isInstalled
+    @State private var hotKeyBindings: [HotKeyAction: HotKeyBinding] = Dictionary(
+        uniqueKeysWithValues: HotKeyAction.allCases.map { ($0, Preferences.hotKeyBinding(for: $0)) }
+    )
+    @State private var recordingAction: HotKeyAction?
+    @State private var keyMonitor: Any?
 
     private let sleepIdleChoices: [Int] = [0, 5, 15, 30]
 
@@ -205,10 +233,14 @@ private struct MascotCustomizerView: View {
                 .frame(width: 1)
             workspaceColumn
         }
-        .frame(width: 680, height: 500)
+        .frame(width: 720, height: 540)
         .background(Color.obsidianSurface)
         .preferredColorScheme(.dark)
         .onAppear(perform: syncFromPreferences)
+        .onDisappear { stopRecordingHotKey() }
+        .onChange(of: activeSection) { _ in
+            stopRecordingHotKey()
+        }
         .onChange(of: appearance) { newValue in
             Preferences.mascotAppearance = newValue
             onAppearanceChange()
@@ -229,7 +261,7 @@ private struct MascotCustomizerView: View {
         .padding(.top, 36)
         .padding(.horizontal, 14)
         .padding(.bottom, 12)
-        .frame(width: 240)
+        .frame(width: 244)
         .frame(maxHeight: .infinity)
         .background(Color.black.opacity(0.28))
     }
@@ -379,11 +411,12 @@ private struct MascotCustomizerView: View {
                 StudioSecondaryButton(title: L("Reset"), symbol: "arrow.counterclockwise", action: resetAppearance)
             }
 
+            let reminderKey = hotKeyBindings[.quickReminder]
             StudioActionButton(
                 title: L("Mascot reminders"),
                 symbol: "bell.badge",
                 symbolColor: .memoryAmber,
-                shortcut: "⌥⌘R",
+                shortcut: (reminderKey?.isEnabled ?? true) ? (reminderKey?.displayString ?? "⌥⌘R") : "",
                 action: onOpenReminders
             )
         }
@@ -421,6 +454,8 @@ private struct MascotCustomizerView: View {
                     behaviorWorkspace
                 case .animations:
                     animationsWorkspace
+                case .shortcuts:
+                    shortcutsWorkspace
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -651,6 +686,7 @@ private struct MascotCustomizerView: View {
                         settingsPickerRow(
                             title: L("Top hang timer"),
                             subtitle: L("Countdown before parachute drop"),
+                            stacked: true,
                             options: Preferences.hangDurationChoices.map { choice in
                                 (choice, shortDurationLabel(choice))
                             },
@@ -682,6 +718,7 @@ private struct MascotCustomizerView: View {
                         settingsPickerRow(
                             title: L("Idle sleep delay"),
                             subtitle: L("Minutes before mascot takes a nap"),
+                            stacked: true,
                             options: sleepIdleChoices.map { minutes in
                                 (minutes, minutes == 0 ? L("Off") : "\(minutes)m")
                             },
@@ -711,6 +748,15 @@ private struct MascotCustomizerView: View {
 
                 settingsSection(title: L("Focus Mode (Pomodoro)")) {
                     VStack(spacing: 0) {
+                        PomodoroControlRow(
+                            pomodoro: pomodoro,
+                            focusMinutes: focusMinutes,
+                            breakMinutes: breakMinutes,
+                            onEnsurePetVisible: onEnsurePetVisible
+                        )
+
+                        settingsDivider
+
                         settingsPickerRow(
                             title: L("Focus duration"),
                             subtitle: nil,
@@ -804,6 +850,196 @@ private struct MascotCustomizerView: View {
         }
     }
 
+    // MARK: - Workspace 4: Atalhos e Gestos
+
+    private var shortcutsWorkspace: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L("Global shortcuts"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.55))
+                        Spacer()
+                        ShortcutResetLink(title: L("Reset defaults")) {
+                            stopRecordingHotKey()
+                            Preferences.resetHotKeyBindings()
+                            loadHotKeyBindings()
+                            onHotKeysChanged()
+                        }
+                    }
+                    .padding(.horizontal, 2)
+
+                    settingsGroupCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(HotKeyAction.allCases.enumerated()), id: \.element.id) { index, action in
+                                if index > 0 {
+                                    settingsDivider
+                                }
+                                hotKeyRow(for: action)
+                            }
+                        }
+                    }
+                }
+
+                settingsSection(title: L("Mascot gestures")) {
+                    VStack(spacing: 0) {
+                        gestureRow(symbol: "arrow.up.to.line",
+                                   gesture: L("Drag to top edge"),
+                                   effect: L("Hangs and parachute-drops after timer"))
+                        settingsDivider
+                        gestureRow(symbol: "display.2",
+                                   gesture: L("Drag across displays"),
+                                   effect: L("Moves mascot to another screen"))
+                        settingsDivider
+                        gestureRow(symbol: "hand.point.up.left",
+                                   gesture: L("Stroke slowly with cursor"),
+                                   effect: L("Pets the mascot with floating hearts"))
+                        settingsDivider
+                        gestureRow(symbol: "tornado",
+                                   gesture: L("Shake cursor rapidly"),
+                                   effect: L("Makes the mascot dizzy with stars"))
+                        settingsDivider
+                        gestureRow(symbol: "timer",
+                                   gesture: L("Click Pomodoro bubble"),
+                                   effect: L("Pauses or resumes the countdown"))
+                        settingsDivider
+                        gestureRow(symbol: "cursorarrow.click.2",
+                                   gesture: L("Right-click mascot"),
+                                   effect: L("Quick menu for actions & poses"))
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func hotKeyRow(for action: HotKeyAction) -> some View {
+        let binding = hotKeyBindings[action] ?? action.defaultBinding
+        let isRecording = recordingAction == action
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.white.opacity(binding.isEnabled ? 0.92 : 0.48))
+                Text(action.subtitle)
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(binding.isEnabled ? 0.48 : 0.3))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            HotKeyRecorderButton(
+                label: isRecording ? L("Press shortcut…") : binding.displayString,
+                isRecording: isRecording,
+                isEnabled: binding.isEnabled
+            ) {
+                if isRecording {
+                    stopRecordingHotKey()
+                } else {
+                    startRecordingHotKey(for: action)
+                }
+            }
+
+            StudioToggleSwitch(isOn: Binding(
+                get: { hotKeyBindings[action]?.isEnabled ?? action.defaultBinding.isEnabled },
+                set: { enabled in
+                    var updated = hotKeyBindings[action] ?? action.defaultBinding
+                    updated.isEnabled = enabled
+                    hotKeyBindings[action] = updated
+                    Preferences.setHotKeyBinding(updated, for: action)
+                    onHotKeysChanged()
+                }
+            ))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private func gestureRow(symbol: String, gesture: String, effect: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.claudeOrange)
+                .frame(width: 18)
+
+            Text(gesture)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.white.opacity(0.9))
+
+            Spacer(minLength: 8)
+
+            Text(effect)
+                .font(.system(size: 10))
+                .foregroundColor(.white.opacity(0.5))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func startRecordingHotKey(for action: HotKeyAction) {
+        stopRecordingHotKey()
+        recordingAction = action
+        onSuspendHotKeys(true)
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Esc (53) cancela a gravação sem alterar o atalho.
+            if event.keyCode == 53 {
+                stopRecordingHotKey()
+                return nil
+            }
+
+            let modifiers = HotKeyBinding.carbonModifiers(from: event.modifierFlags)
+            let hasShortcutModifier = !event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+            guard hasShortcutModifier else {
+                NSSound.beep()
+                return nil
+            }
+
+            let newBinding = HotKeyBinding(
+                keyCode: UInt32(event.keyCode),
+                carbonModifiers: modifiers,
+                isEnabled: true
+            )
+
+            // Evita conflito se outro atalho já usava a mesma combinação.
+            for other in HotKeyAction.allCases where other != action {
+                var existing = hotKeyBindings[other] ?? other.defaultBinding
+                if existing.keyCode == newBinding.keyCode && existing.carbonModifiers == newBinding.carbonModifiers && existing.isEnabled {
+                    existing.isEnabled = false
+                    hotKeyBindings[other] = existing
+                    Preferences.setHotKeyBinding(existing, for: other)
+                }
+            }
+
+            hotKeyBindings[action] = newBinding
+            Preferences.setHotKeyBinding(newBinding, for: action)
+            stopRecordingHotKey()
+            onHotKeysChanged()
+            return nil
+        }
+    }
+
+    private func stopRecordingHotKey() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        if recordingAction != nil {
+            recordingAction = nil
+            onSuspendHotKeys(false)
+        }
+    }
+
+    private func loadHotKeyBindings() {
+        hotKeyBindings = Dictionary(
+            uniqueKeysWithValues: HotKeyAction.allCases.map { ($0, Preferences.hotKeyBinding(for: $0)) }
+        )
+    }
+
     // MARK: - Helpers de Layout Settings
 
     private func settingsSection<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -846,11 +1082,7 @@ private struct MascotCustomizerView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Toggle("", isOn: isOn)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-                .tint(.claudeOrange)
+            StudioToggleSwitch(isOn: isOn)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -859,36 +1091,61 @@ private struct MascotCustomizerView: View {
     private func settingsPickerRow<Value: Hashable>(
         title: String,
         subtitle: String?,
+        stacked: Bool = false,
         options: [(value: Value, label: String)],
         isSelected: @escaping (Value) -> Bool,
         onSelect: @escaping (Value) -> Void
     ) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.white.opacity(0.92))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(0.48))
+        let pickerBar = HStack(spacing: 3) {
+            ForEach(options, id: \.value) { option in
+                SegmentedPillOption(
+                    label: option.label,
+                    selected: isSelected(option.value),
+                    expand: stacked
+                ) {
+                    onSelect(option.value)
                 }
             }
-            Spacer(minLength: 8)
-            HStack(spacing: 3) {
-                ForEach(options, id: \.value) { option in
-                    let selected = isSelected(option.value)
-                    SegmentedPillOption(label: option.label, selected: selected) {
-                        onSelect(option.value)
+        }
+        .padding(3)
+        .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.obsidianBorder.opacity(0.75), lineWidth: 0.75)
+        )
+
+        return Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.92))
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.48))
+                        }
                     }
+                    pickerBar
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.92))
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.48))
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    pickerBar
                 }
             }
-            .padding(2.5)
-            .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.obsidianBorder.opacity(0.75), lineWidth: 0.75)
-            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -934,6 +1191,7 @@ private struct MascotCustomizerView: View {
         focusMinutes = Preferences.pomodoroFocusMinutes
         breakMinutes = Preferences.pomodoroBreakMinutes
         hooksConnected = ClaudeHooksInstaller.isInstalled
+        loadHotKeyBindings()
     }
 
     private func triggerPreview(_ activity: MascotActivity) {
@@ -1068,13 +1326,17 @@ private struct StudioActionButton: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(.white.opacity(isHovered ? 0.96 : 0.84))
                     .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(shortcut)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.45))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.36), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                if !shortcut.isEmpty {
+                    Spacer(minLength: 4)
+                    Text(shortcut)
+                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.45))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.36), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                } else {
+                    Spacer(minLength: 0)
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
@@ -1306,6 +1568,7 @@ private struct WardrobeTileButton: View {
 private struct SegmentedPillOption: View {
     let label: String
     let selected: Bool
+    var expand: Bool = false
     let action: () -> Void
 
     @State private var isHovered = false
@@ -1313,14 +1576,173 @@ private struct SegmentedPillOption: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 9.5, weight: selected ? .semibold : .medium, design: .rounded))
-                .foregroundColor(selected ? .black : .white.opacity(isHovered ? 0.92 : 0.72))
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 3.5)
+                .font(.system(size: 10, weight: selected ? .semibold : .medium, design: .rounded))
+                .foregroundColor(selected ? .black : .white.opacity(isHovered ? 0.94 : 0.74))
+                .lineLimit(1)
+                .fixedSize(horizontal: !expand, vertical: false)
+                .frame(maxWidth: expand ? .infinity : nil)
+                .padding(.horizontal, expand ? 4 : 8)
+                .padding(.vertical, 4)
                 .background(
                     selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.08) : Color.clear),
                     in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct StudioToggleSwitch: View {
+    @Binding var isOn: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            if Preferences.reduceMotion {
+                isOn.toggle()
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isOn.toggle()
+                }
+            }
+        } label: {
+            ZStack {
+                Capsule()
+                    .fill(isOn ? Color.claudeOrange : Color.white.opacity(isHovered ? 0.22 : 0.15))
+                    .overlay(
+                        Capsule().stroke(isOn ? Color.clear : Color.obsidianBorder, lineWidth: 0.75)
+                    )
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 15, height: 15)
+                    .shadow(color: Color.black.opacity(0.32), radius: 1.5, y: 1)
+                    .offset(x: isOn ? 7.5 : -7.5)
+            }
+            .frame(width: 34, height: 19)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct PomodoroControlRow: View {
+    @ObservedObject var pomodoro: PomodoroManager
+    let focusMinutes: Int
+    let breakMinutes: Int
+    let onEnsurePetVisible: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if pomodoro.isActive {
+                Circle()
+                    .fill(pomodoro.phase == .focus ? Color.claudeOrange : Color.antigravityMint)
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 5) {
+                        Text(pomodoro.phase == .focus ? L("Focus") : L("Break"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white)
+                        if pomodoro.isPaused {
+                            Text("· \(L("Paused"))")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.memoryAmber)
+                        }
+                    }
+                    Text(pomodoro.formattedRemaining)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(pomodoro.phase == .focus ? .claudeOrange : .antigravityMint)
+                }
+
+                Spacer(minLength: 8)
+
+                PomodoroPillButton(
+                    title: pomodoro.isPaused ? L("Resume") : L("Pause"),
+                    symbol: pomodoro.isPaused ? "play.fill" : "pause.fill",
+                    prominent: false
+                ) {
+                    pomodoro.togglePause()
+                }
+
+                PomodoroPillButton(
+                    title: L("Stop"),
+                    symbol: "stop.fill",
+                    prominent: false
+                ) {
+                    pomodoro.stop()
+                }
+            } else {
+                Circle()
+                    .fill(Color.white.opacity(0.32))
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(L("Ready to focus"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.92))
+                    Text(String(format: "%02d:00", focusMinutes))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(.white.opacity(0.45))
+                }
+
+                Spacer(minLength: 8)
+
+                PomodoroPillButton(
+                    title: L("Start focus"),
+                    symbol: "play.fill",
+                    prominent: true
+                ) {
+                    pomodoro.startFocus(minutes: focusMinutes)
+                    onEnsurePetVisible()
+                }
+
+                PomodoroPillButton(
+                    title: L("Start break"),
+                    symbol: "cup.and.saucer",
+                    prominent: false
+                ) {
+                    pomodoro.startBreak(minutes: breakMinutes)
+                    onEnsurePetVisible()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+}
+
+private struct PomodoroPillButton: View {
+    let title: String
+    let symbol: String
+    let prominent: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(prominent ? .black : .white.opacity(isHovered ? 0.96 : 0.84))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background(
+                prominent
+                    ? (isHovered ? Color.claudeOrange.opacity(0.88) : Color.claudeOrange)
+                    : (isHovered ? Color.white.opacity(0.14) : Color.white.opacity(0.08)),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(prominent ? Color.clear : Color.obsidianBorder, lineWidth: 0.75)
+            )
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -1385,6 +1807,60 @@ private struct AnimationPoseTile: View {
                     .stroke(selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder),
                             lineWidth: selected ? 1.1 : 0.75)
             )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct HotKeyRecorderButton: View {
+    let label: String
+    let isRecording: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .foregroundColor(isRecording ? .claudeOrange : .white.opacity(isEnabled ? (isHovered ? 0.96 : 0.84) : 0.38))
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(
+                    isRecording
+                        ? Color.claudeOrange.opacity(0.14)
+                        : (isHovered ? Color.white.opacity(0.11) : Color.black.opacity(0.35)),
+                    in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .stroke(
+                            isRecording
+                                ? Color.claudeOrange
+                                : (isHovered ? Color.white.opacity(0.24) : Color.obsidianBorder),
+                            lineWidth: isRecording ? 1.1 : 0.75
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct ShortcutResetLink: View {
+    let title: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(isHovered ? .claudeOrange : .white.opacity(0.55))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

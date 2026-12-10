@@ -95,6 +95,7 @@ enum Preferences {
     private static let mascotSleepIdleMinutesKey = "mascotSleepIdleMinutes"
     private static let pomodoroFocusMinutesKey = "pomodoroFocusMinutes"
     private static let pomodoroBreakMinutesKey = "pomodoroBreakMinutes"
+    private static let globalHotKeyBindingsKey = "globalHotKeyBindings"
     private static let mascotBodyColorKey = "mascotBodyColor"
     private static let mascotHatKey = "mascotHat"
     private static let mascotHatColorKey = "mascotHatColor"
@@ -325,6 +326,36 @@ enum Preferences {
             return stored >= 1 ? stored : 5
         }
         set { UserDefaults.standard.set(max(1, newValue), forKey: pomodoroBreakMinutesKey) }
+    }
+
+    /// Atalhos globais de teclado persistidos por ação (`HotKeyAction.rawValue` → `HotKeyBinding`).
+    private static var allHotKeyBindings: [String: HotKeyBinding] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: globalHotKeyBindingsKey),
+                  let decoded = try? JSONDecoder().decode([String: HotKeyBinding].self, from: data) else {
+                return [:]
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: globalHotKeyBindingsKey)
+            }
+        }
+    }
+
+    static func hotKeyBinding(for action: HotKeyAction) -> HotKeyBinding {
+        allHotKeyBindings[action.rawValue] ?? action.defaultBinding
+    }
+
+    static func setHotKeyBinding(_ binding: HotKeyBinding, for action: HotKeyAction) {
+        var map = allHotKeyBindings
+        map[action.rawValue] = binding
+        allHotKeyBindings = map
+    }
+
+    static func resetHotKeyBindings() {
+        UserDefaults.standard.removeObject(forKey: globalHotKeyBindingsKey)
     }
 
     /// Personalização salva do mascote (cor do corpo, chapéu/acessório e óculos).

@@ -84,8 +84,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         remindersController = MascotRemindersController(store: reminderStore)
         quickReminderBar = QuickReminderBarController(store: reminderStore)
-        hotKeyManager = GlobalHotKeyManager { [weak self] in
-            self?.quickReminderBar.toggle()
+        hotKeyManager = GlobalHotKeyManager { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .quickReminder:
+                self.quickReminderBar.toggle()
+            case .pomodoroToggle:
+                if self.pomodoro.isActive {
+                    self.pomodoro.togglePause()
+                } else {
+                    self.pomodoro.startFocus()
+                    self.setDesktopPetVisible(true)
+                }
+            case .toggleMascot:
+                self.toggleDesktopPet()
+            case .openStudio:
+                self.openMascotCustomizer()
+            }
         }
 
         pomodoro.onNotify = { [weak self] title, body in
@@ -110,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         customizer = MascotCustomizerController(
             monitor: activityMonitor,
+            pomodoro: pomodoro,
             onAppearanceChange: { [weak self] in self?.desktopPet.refreshAppearance() },
             onParachuteTest: { [weak self] in self?.desktopPet.triggerParachuteDrop() },
             onHangTest: { [weak self] in self?.desktopPet.hangAtTop(countdownNow: true) },
@@ -119,6 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onHangDurationChange: { [weak self] duration in self?.desktopPet.updateHangDuration(duration) },
             onOpenReminders: { [weak self] in self?.openMascotReminders() },
             onPreviewPose: { [weak self] pose in self?.desktopPet.previewPose(pose) },
+            onEnsurePetVisible: { [weak self] in self?.setDesktopPetVisible(true) },
+            onHotKeysChanged: { [weak self] in self?.hotKeyManager.reload() },
+            onSuspendHotKeys: { [weak self] suspended in self?.hotKeyManager.setSuspended(suspended) },
             onToggleHooks: { [weak self] in self?.toggleClaudeHooksAction() ?? ClaudeHooksInstaller.isInstalled }
         )
 

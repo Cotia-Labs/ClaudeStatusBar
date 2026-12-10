@@ -167,6 +167,28 @@ global (**`⌥⌘R`**). No **Estúdio**, personalize entre 10 cores, 15 chapéus
 8 óculos, 14 extras/veículos (Skate, Carro F1, Barco Viking, Jaleco, Capa e
 mais) e 10 estilos prontos.
 
+### Modo Foco (Pomodoro) & Lembretes rápidos
+
+- **3 formas de iniciar o Pomodoro**: pelo menu da barra/dock → **Modo foco
+  (Pomodoro)**, clicando com o botão direito no mascote → **Modo foco
+  (Pomodoro)**, ou direto em **Personalizar mascote… → Comportamento → Modo
+  Foco (Pomodoro)**.
+- **Durante a sessão**: o mascote entra em pose de foco e exibe uma bolha com
+  a contagem regressiva (clique na bolha para pausar/retomar). Ao concluir o
+  foco, ele reproduz o efeito sonoro opcional, envia uma notificação local,
+  comemora com foguete e inicia a pausa automaticamente.
+- **Personalização**: escolha durações de foco (`15 / 25 / 35 / 50 min`) e
+  pausa (`5 / 10 / 15 min`) em **Personalizar mascote… → Comportamento**.
+- **Lembretes rápidos (`⌥⌘R`)**: abre uma barra flutuante global estilo
+  Spotlight; digite o título + tempo opcional (ex.: `Revisar PR 30m`) e
+  adicione `*` no final para repetir automaticamente.
+- **Atalhos globais personalizáveis** (em **Personalizar mascote… → Atalhos**,
+  todos ligáveis/desligáveis e regraváveis):
+  - **`⌥⌘R`** — Lembrete rápido
+  - **`⌥⌘P`** — Iniciar / pausar Pomodoro
+  - **`⌥⌘M`** — Mostrar / ocultar mascote
+  - **`⌥⌘S`** — Abrir Estúdio do Mascote
+
 <p align="center">
   <img src="docs/notch.png" width="460" alt="A faixa no notch fechada, só com o mascote e 24%, e aberta, com a sessão em barras, o reset e a semana">
 </p>
