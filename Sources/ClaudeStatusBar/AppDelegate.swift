@@ -147,6 +147,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             menu.addItem(toggle(L("Show in the notch"),
                                 #selector(toggleNotch),
                                 on: Preferences.showInNotch))
+            if Preferences.showInNotch {
+                menu.addItem(toggle(L("Show Mac memory in notch"),
+                                    #selector(toggleNotchMemory),
+                                    on: Preferences.showMemoryInNotch))
+            }
         }
         menu.addItem(toggle(L("Warn at 80% and 95%"),
                             #selector(toggleNotify),
@@ -272,6 +277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func toggleNotch() {
         Preferences.showInNotch.toggle()
+        notch.apply()
+    }
+
+    @objc private func toggleNotchMemory() {
+        Preferences.showMemoryInNotch.toggle()
         notch.apply()
     }
 

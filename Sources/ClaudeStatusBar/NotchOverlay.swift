@@ -2,22 +2,28 @@ import AppKit
 import SwiftUI
 
 /// Live Activity no notch do MacBook, no estilo da Dynamic Island: compacta,
-/// mostra o mascote do Claude Code e a porcentagem à direita do notch; com o
-/// mouse em cima, desce um card com a sessão em barras, o reset e a semana.
+/// mostra o uso de memória do Mac à esquerda do notch e o mascote do Claude Code
+/// com a porcentagem à direita; com o mouse em cima, desce um card com a sessão
+/// em barras, o reset, a semana e a memória do Mac.
 /// O notch em si continua vazio — é hardware, nada desenhado ali aparece.
 @MainActor
 final class NotchOverlay {
-    /// Só existe a orelha direita: os menus do app da frente crescem da
-    /// esquerda até o notch, e qualquer coisa ali cobre algum deles. À direita
-    /// os ícones de status começam da borda da tela, e o lado do notch fica livre.
-    /// Cabe "100%", o texto mais largo: com menos, o número quebrava no limite.
+    /// Orelha esquerda (uso de memória do Mac): compacta para avançar o mínimo
+    /// possível sobre os menus do app da frente, ainda cabendo o ícone + "100%".
+    static let leftEarWidth: CGFloat = 76
+    /// Orelha direita (uso do Claude): cabe o mascote + "100%", o texto mais
+    /// largo, sem quebrar no limite.
     static let earWidth: CGFloat = 84
-    static let expandedSize = NSSize(width: 340, height: 100)
+    static let baseExpandedWidth: CGFloat = 340
+    static let expandedHeight: CGFloat = 100
+    /// Altura adicional do card expandido quando a linha de memória está ativa.
+    static let expandedMemoryExtraHeight: CGFloat = 24
     /// Tempo com o cursor parado no notch antes de abrir: passar a caminho do
     /// menu não deve disparar o card.
     private static let hoverDelay: TimeInterval = 0.15
 
     private let store: UsageStore
+    private let memory = MemoryMonitor()
     private let onClick: (NSView) -> Void
     private let onMenu: (NSView) -> Void
     /// Avisa se a faixa está na tela: com ela visível o ícone da barra de
@@ -60,20 +66,39 @@ final class NotchOverlay {
     func apply() {
         guard Preferences.showInNotch, let screen = Self.notchedScreen,
               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
+            memory.stop()
             panel?.orderOut(nil)
             onVisibilityChange?(false)
             return
         }
+        let showMemory = Preferences.showMemoryInNotch
+        state.showMemory = showMemory
+        if showMemory {
+            memory.start()
+        } else {
+            memory.stop()
+        }
+
         state.notchHeight = screen.safeAreaInsets.top
         state.notchWidth = right.minX - left.maxX
         let top = screen.frame.maxY
         let centerX = screen.frame.minX + (left.maxX + right.minX) / 2
 
-        compactFrame = NSRect(x: screen.frame.minX + left.maxX, y: top - state.notchHeight,
-                              width: state.notchWidth + Self.earWidth, height: state.notchHeight)
-        let size = Self.expandedSize
-        expandedFrame = NSRect(x: centerX - size.width / 2, y: top - state.notchHeight - size.height,
-                               width: size.width, height: state.notchHeight + size.height)
+        let leftEar = state.leftEarWidth
+        let rightEar = Self.earWidth
+        let expandedWidth = max(Self.baseExpandedWidth, state.notchWidth + 2 * max(leftEar, rightEar))
+        let expandedHeight = Self.expandedHeight + (showMemory ? Self.expandedMemoryExtraHeight : 0)
+        state.expandedWidth = expandedWidth
+        state.expandedHeight = expandedHeight
+
+        compactFrame = NSRect(x: screen.frame.minX + left.maxX - leftEar,
+                              y: top - state.notchHeight,
+                              width: leftEar + state.notchWidth + rightEar,
+                              height: state.notchHeight)
+        expandedFrame = NSRect(x: centerX - expandedWidth / 2,
+                               y: top - state.notchHeight - expandedHeight,
+                               width: expandedWidth,
+                               height: state.notchHeight + expandedHeight)
 
         panel = panel ?? makePanel()
         setWindow(expanded: state.expanded)
@@ -149,7 +174,7 @@ final class NotchOverlay {
         panel.isOpaque = false
         panel.hasShadow = false
 
-        let host = NotchHostingView(rootView: NotchView(store: store, state: state))
+        let host = NotchHostingView(rootView: NotchView(store: store, memory: memory, state: state))
         host.onClick = { [weak self, weak host] in
             guard let self, let host else { return }
             self.collapseNow()
@@ -193,10 +218,15 @@ final class NotchOverlay {
 final class NotchState: ObservableObject {
     @Published var expanded = false
     /// A janela ainda está no tamanho do card (abrindo ou fechando). Nela o
-    /// formato compacto precisa ser deslocado para cair sobre a orelha.
+    /// formato compacto precisa ser deslocado para alinhar com as orelhas.
     @Published var windowExpanded = false
+    @Published var showMemory = false
+    @Published var expandedWidth: CGFloat = NotchOverlay.baseExpandedWidth
+    @Published var expandedHeight: CGFloat = NotchOverlay.expandedHeight
     var notchWidth: CGFloat = 180
     var notchHeight: CGFloat = 32
+
+    var leftEarWidth: CGFloat { showMemory ? NotchOverlay.leftEarWidth : 0 }
 }
 
 /// O painel nunca fica key, então o clique precisa valer já no primeiro toque.
@@ -241,6 +271,7 @@ private struct NotchShape: Shape {
 
 private struct NotchView: View {
     @ObservedObject var store: UsageStore
+    @ObservedObject var memory: MemoryMonitor
     @ObservedObject var state: NotchState
 
     private static let ticks = 28
@@ -258,19 +289,35 @@ private struct NotchView: View {
         window.map { "\(Int($0.utilization.rounded()))%" } ?? "–"
     }
 
+    private var memoryPercent: String {
+        memory.snapshot.map { "\($0.percent)%" } ?? "–"
+    }
+
+    /// Cor discreta em uso normal; muda para âmbar/vermelho sob pressão ou uso alto.
+    private var memoryTint: Color {
+        guard let snapshot = memory.snapshot else { return .white.opacity(0.55) }
+        if snapshot.pressure == .critical || snapshot.percent >= 90 {
+            return Color(red: 1, green: 0.38, blue: 0.35)
+        }
+        if snapshot.pressure == .warning || snapshot.percent >= 75 {
+            return Color(red: 1, green: 0.78, blue: 0.25)
+        }
+        return .white.opacity(0.88)
+    }
+
     private var width: CGFloat {
-        state.expanded ? NotchOverlay.expandedSize.width
-            : state.notchWidth + NotchOverlay.earWidth
+        state.expanded ? state.expandedWidth
+            : state.leftEarWidth + state.notchWidth + NotchOverlay.earWidth
     }
 
     /// Centro do formato compacto em relação ao do notch, quando desenhado
     /// dentro da janela grande; na janela compacta ele já a preenche.
     private var offsetX: CGFloat {
-        state.expanded || !state.windowExpanded ? 0 : NotchOverlay.earWidth / 2
+        state.expanded || !state.windowExpanded ? 0 : (NotchOverlay.earWidth - state.leftEarWidth) / 2
     }
 
     private var height: CGFloat {
-        state.notchHeight + (state.expanded ? NotchOverlay.expandedSize.height : 0)
+        state.notchHeight + (state.expanded ? state.expandedHeight : 0)
     }
 
     var body: some View {
@@ -292,12 +339,29 @@ private struct NotchView: View {
 
     // MARK: Compacto
 
-    /// A orelha fica sempre no mesmo ponto, logo à direita do notch, aberto
-    /// ou fechado: o card cresce em volta dela sem o mascote pular de lugar.
+    /// As orelhas ficam sempre no mesmo ponto, coladas aos dois lados do notch,
+    /// aberto ou fechado: o card cresce em volta delas sem nada pular de lugar.
     private var ears: some View {
-        let leading = state.expanded ? (NotchOverlay.expandedSize.width - state.notchWidth) / 2 : 0
+        let sideSpace = state.expanded ? (state.expandedWidth - state.notchWidth) / 2 : state.leftEarWidth
+        let leadingPad = max(0, sideSpace - state.leftEarWidth)
         return HStack(spacing: 0) {
-            Color.clear.frame(width: leading + state.notchWidth)
+            Color.clear.frame(width: leadingPad)
+            if state.showMemory {
+                HStack(spacing: 5) {
+                    Image(systemName: "memorychip")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(memoryTint)
+                    Text(memoryPercent)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundColor(memoryTint)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .opacity(state.expanded ? 0 : 1)
+                }
+                .padding(.trailing, 8)
+                .frame(width: NotchOverlay.leftEarWidth, alignment: .trailing)
+            }
+            Color.clear.frame(width: state.notchWidth)
             HStack(spacing: 7) {
                 ClaudeMascot(color: tint)
                 // Aberto, o número grande do card já diz isso.
@@ -318,13 +382,14 @@ private struct NotchView: View {
 
     @ViewBuilder
     private var details: some View {
-        if let error = store.usageError, session == nil {
-            Text(error)
-                .font(.system(size: 12))
-                .foregroundColor(.gray)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            if let error = store.usageError, session == nil {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundColor(.gray)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+            } else {
                 HStack {
                     Text(L("Current session"))
                         .foregroundColor(.white.opacity(0.6))
@@ -368,6 +433,29 @@ private struct NotchView: View {
                     }
                     .font(.system(size: 11, weight: .medium))
                 }
+            }
+
+            if state.showMemory, let snapshot = memory.snapshot {
+                HStack(spacing: 8) {
+                    Text(L("Memory"))
+                        .foregroundColor(.white.opacity(0.6))
+                    Capsule()
+                        .fill(Color.white.opacity(0.14))
+                        .overlay(alignment: .leading) {
+                            GeometryReader { proxy in
+                                Capsule()
+                                    .fill(memoryTint)
+                                    .frame(width: max(4, proxy.size.width * snapshot.fraction))
+                            }
+                        }
+                        .frame(height: 4)
+                    Text(snapshot.summary)
+                        .foregroundColor(.white)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .font(.system(size: 11, weight: .medium))
             }
         }
     }

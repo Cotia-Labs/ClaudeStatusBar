@@ -32,6 +32,7 @@ enum Preferences {
     private static let checkUpdatesKey = "checkForUpdates"
     private static let notifiedVersionKey = "lastNotifiedVersion"
     private static let notchKey = "showInNotch"
+    private static let notchMemoryKey = "showMemoryInNotch"
 
     /// The usage endpoint throttles aggressively, so a minute is the floor.
     static let refreshChoices: [TimeInterval] = [60, 300, 900, 1800]
@@ -90,6 +91,13 @@ enum Preferences {
     static var showInNotch: Bool {
         get { UserDefaults.standard.bool(forKey: notchKey) }
         set { UserDefaults.standard.set(newValue, forKey: notchKey) }
+    }
+
+    /// Ligado por padrão quando o notch está ativo: exibe o uso de memória do
+    /// Mac na orelha esquerda do notch.
+    static var showMemoryInNotch: Bool {
+        get { UserDefaults.standard.object(forKey: notchMemoryKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: notchMemoryKey) }
     }
 
     /// Follows the system setting; when on, the gauge snaps instead of easing,

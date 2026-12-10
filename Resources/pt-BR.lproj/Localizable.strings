@@ -37,6 +37,7 @@
 "Invalid code. Start the sign-in again and paste the whole code." = "Código inválido. Comece o login de novo e cole o código inteiro.";
 "License: noncommercial use" = "Licença: uso não comercial";
 "Major outage" = "Interrupção grave";
+"Memory" = "Memória";
 "Menu bar" = "Barra de menus";
 "New version %@ available" = "Nova versão %@ disponível";
 "No active window returned." = "Nenhuma janela ativa retornada.";
@@ -64,6 +65,7 @@
 "Ring + percentage" = "Anel + porcentagem";
 "Ring" = "Anel";
 "Show in the notch" = "Mostrar no notch";
+"Show Mac memory in notch" = "Mostrar memória do Mac no notch";
 "Showing data from %@." = "Mostrando dados de %@.";
 "Sign in with Claude" = "Entrar com Claude";
 "Sign in with Claude…" = "Entrar com Claude…";
