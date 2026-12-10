@@ -9,7 +9,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var gauge: MenuBarGauge!
     private var popover: NSPopover!
     private let store = UsageStore()
+    private let memory = MemoryMonitor()
     private var notch: NotchOverlay!
+    private var sideDock: SideDockOverlay!
+    private var lastPopoverClose = Date.distantPast
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let controller = NSHostingController(
             rootView: UsagePanel(store: store,
+                                 memory: memory,
                                  onRefresh: { [weak self] in self?.store.refresh(force: true) },
                                  onOpenMenu: { [weak self] view in self?.showMenu(anchoredTo: view) },
                                  onUpdate: { [weak self] in self?.store.actOnUpdate() })
@@ -41,19 +45,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         popover = NSPopover()
         popover.behavior = .transient
+        popover.appearance = NSAppearance(named: .darkAqua)
         popover.delegate = self
         popover.contentViewController = controller
         popover.contentSize = controller.view.fittingSize
 
         notch = NotchOverlay(store: store,
-                             onClick: { [weak self] view in self?.togglePopover(anchoredTo: view) },
+                             memory: memory,
+                             onClick: { [weak self] view in self?.togglePopover(anchoredTo: view, preferredEdge: .minY) },
                              onMenu: { [weak self] view in self?.showMenu(anchoredTo: view) })
-        notch.onVisibilityChange = { [weak self] showing in self?.statusItem.isVisible = !showing }
+        notch.onVisibilityChange = { [weak self] _ in self?.syncStatusItemVisibility() }
         notch.canExpand = { [weak self] in self?.popover.isShown != true }
-        notch.apply()
+
+        sideDock = SideDockOverlay(store: store,
+                                   memory: memory,
+                                   onClick: { [weak self] view in self?.togglePopover(anchoredTo: view, preferredEdge: .minX) },
+                                   onMenu: { [weak self] view in self?.showMenu(anchoredTo: view) })
+        sideDock.onVisibilityChange = { [weak self] _ in self?.syncStatusItemVisibility() }
+        sideDock.canExpand = { [weak self] in self?.popover.isShown != true }
+
+        syncMemoryMonitor()
+        applyOverlays()
 
         observeStore()
         store.start()
+    }
+
+    private func applyOverlays() {
+        notch.apply()
+        sideDock.apply()
+        syncStatusItemVisibility()
+    }
+
+    private func syncStatusItemVisibility() {
+        statusItem.isVisible = !notch.isShowing && !sideDock.isShowing
+    }
+
+    private func syncMemoryMonitor() {
+        if Preferences.showMemoryInNotch {
+            memory.start()
+        } else {
+            memory.stop()
+        }
     }
 
     private func observeStore() {
@@ -92,21 +125,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func togglePopover(anchoredTo anchor: NSView) {
+    func popoverWillClose(_ notification: Notification) {
+        lastPopoverClose = Date()
+    }
+
+    private func togglePopover(anchoredTo anchor: NSView, preferredEdge: NSRectEdge = .minY) {
         if popover.isShown {
             popover.performClose(nil)
-        } else {
-            store.refresh()
-            // The panel grows and shrinks (error box, extra windows), so the
-            // size has to be current before AppKit places it.
-            if let controller = popover.contentViewController {
-                controller.view.layoutSubtreeIfNeeded()
-                popover.contentSize = controller.view.fittingSize
-            }
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-            NSApp.activate(ignoringOtherApps: true)
+            return
         }
+        // Em popovers `.transient`, o clique no painel não-ativável já fecha o
+        // popover no `mouseDown`; evita reabri-lo imediatamente no `mouseUp`.
+        if Date().timeIntervalSince(lastPopoverClose) < 0.25 {
+            return
+        }
+
+        if Preferences.showMemoryInNotch { memory.refresh() }
+        // The panel grows and shrinks (error box, extra windows), so the
+        // size has to be current before AppKit places it.
+        if let controller = popover.contentViewController {
+            controller.view.layoutSubtreeIfNeeded()
+            popover.contentSize = controller.view.fittingSize
+        }
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
+        popover.contentViewController?.view.window?.makeKey()
+        NSApp.activate(ignoringOtherApps: true)
+        store.refresh()
     }
 
     private func showMenu(anchoredTo view: NSView) {
@@ -131,6 +175,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                              title: describe(interval:),
                              action: #selector(setInterval(_:))))
 
+        let availableModes = DisplayMode.allCases.filter { $0 != .notch || NotchOverlay.isAvailable }
+        menu.addItem(submenu(L("Display mode"),
+                             options: availableModes,
+                             current: Preferences.displayMode,
+                             title: \.title,
+                             action: #selector(setDisplayMode(_:))))
+
         menu.addItem(submenu(L("Menu bar"),
                              options: MenuBarStyle.allCases,
                              current: Preferences.menuBarStyle,
@@ -143,16 +194,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                              title: describe(discreet:),
                              action: #selector(setDiscreet(_:))))
 
-        if NotchOverlay.isAvailable {
-            menu.addItem(toggle(L("Show in the notch"),
-                                #selector(toggleNotch),
-                                on: Preferences.showInNotch))
-            if Preferences.showInNotch {
-                menu.addItem(toggle(L("Show Mac memory in notch"),
-                                    #selector(toggleNotchMemory),
-                                    on: Preferences.showMemoryInNotch))
-            }
-        }
+        menu.addItem(toggle(L("Show Mac memory"),
+                            #selector(toggleNotchMemory),
+                            on: Preferences.showMemoryInNotch))
+        menu.addItem(toggle(L("Show Google Antigravity"),
+                            #selector(toggleAntigravity),
+                            on: Preferences.showAntigravity))
         menu.addItem(toggle(L("Warn at 80% and 95%"),
                             #selector(toggleNotify),
                             on: Preferences.notifyOnChange))
@@ -275,14 +322,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.actOnUpdate()
     }
 
-    @objc private func toggleNotch() {
-        Preferences.showInNotch.toggle()
-        notch.apply()
+    @objc private func setDisplayMode(_ sender: NSMenuItem) {
+        guard let mode = sender.representedObject as? DisplayMode else { return }
+        Preferences.displayMode = mode
+        applyOverlays()
     }
 
     @objc private func toggleNotchMemory() {
         Preferences.showMemoryInNotch.toggle()
-        notch.apply()
+        syncMemoryMonitor()
+        applyOverlays()
+    }
+
+    @objc private func toggleAntigravity() {
+        Preferences.showAntigravity.toggle()
+        applyOverlays()
+        store.antigravityPreferenceChanged()
     }
 
     @objc private func toggleNotify() {

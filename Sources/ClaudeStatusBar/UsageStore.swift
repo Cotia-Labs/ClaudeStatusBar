@@ -10,6 +10,10 @@ final class UsageStore: ObservableObject {
     /// Segunda conta (opcional): só aparece no painel, o ícone segue a principal.
     @Published private(set) var secondUsage: UsageSnapshot?
     @Published private(set) var secondError: String?
+    /// Cotas do Google Antigravity (opcional, via `agy usage --json`).
+    @Published private(set) var showAntigravity = Preferences.showAntigravity
+    @Published private(set) var antigravity: AntigravityUsageSnapshot?
+    @Published private(set) var antigravityError: String?
     /// Títulos do painel com duas contas; `nil` até a primeira resposta.
     @Published private(set) var email: String?
     @Published private(set) var secondEmail: String?
@@ -39,6 +43,7 @@ final class UsageStore: ObservableObject {
 
     private let usageFetcher = UsageFetcher()
     private let secondFetcher = UsageFetcher.login(AppLogin.second)
+    private let antigravityFetcher = AntigravityFetcher()
     private let statusFetcher = StatusFetcher()
     private let notifier = Notifier()
     private let updateChecker = UpdateChecker()
@@ -152,10 +157,12 @@ final class UsageStore: ObservableObject {
             let fetcher = self.statusFetcher
             let main = self.usageFetcher
             let second = AppLogin.second.isSignedIn ? self.secondFetcher : nil
+            let agy = Preferences.showAntigravity ? self.antigravityFetcher : nil
             async let usageResult = Self.fetchUsage(main)
             // ponytail: a segunda conta segue o cooldown/backoff da principal;
             // backoff próprio se ela começar a tomar 429 sozinha.
             async let secondResult: Result<UsageSnapshot, Error>? = second == nil ? nil : await Self.fetchUsage(second!)
+            async let antigravityResult: Result<AntigravityUsageSnapshot, Error>? = agy == nil ? nil : await Self.fetchAntigravity(agy!)
             async let statusResult = try? fetcher.fetch()
 
             switch await usageResult {
@@ -174,6 +181,11 @@ final class UsageStore: ObservableObject {
             case .success(let snapshot): secondUsage = snapshot; secondError = nil
             case .failure(let error): secondError = error.localizedDescription
             case nil: secondUsage = nil; secondError = nil
+            }
+            switch await antigravityResult {
+            case .success(let snapshot): antigravity = snapshot; antigravityError = nil
+            case .failure(let error): antigravityError = error.localizedDescription
+            case nil: antigravity = nil; antigravityError = nil
             }
             // ponytail: só relê depois de login/logout; trocar de conta no
             // Claude Code mantém o e-mail antigo até reabrir o app.
@@ -209,7 +221,31 @@ final class UsageStore: ObservableObject {
         nextAllowedFetch = Date().addingTimeInterval(wait)
     }
 
+    /// Alterna a leitura do Google Antigravity sem depender do cooldown do Claude.
+    func antigravityPreferenceChanged() {
+        showAntigravity = Preferences.showAntigravity
+        guard showAntigravity else {
+            antigravity = nil
+            antigravityError = nil
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            switch await Self.fetchAntigravity(self.antigravityFetcher) {
+            case .success(let snapshot):
+                self.antigravity = snapshot
+                self.antigravityError = nil
+            case .failure(let error):
+                self.antigravityError = error.localizedDescription
+            }
+        }
+    }
+
     private static func fetchUsage(_ fetcher: UsageFetcher) async -> Result<UsageSnapshot, Error> {
+        do { return .success(try await fetcher.fetch()) } catch { return .failure(error) }
+    }
+
+    private static func fetchAntigravity(_ fetcher: AntigravityFetcher) async -> Result<AntigravityUsageSnapshot, Error> {
         do { return .success(try await fetcher.fetch()) } catch { return .failure(error) }
     }
 

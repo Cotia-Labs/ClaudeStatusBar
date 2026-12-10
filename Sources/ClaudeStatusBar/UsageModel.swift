@@ -1,7 +1,7 @@
 import Foundation
 
 /// One rate-limit window as reported by the OAuth usage endpoint.
-struct UsageWindow: Decodable, Equatable {
+struct UsageWindow: Decodable, Equatable, Sendable {
     /// 0–100. The endpoint reports 0 when no window is currently open.
     let utilization: Double
     let resetsAt: Date?

@@ -1,96 +1,300 @@
 import SwiftUI
 
-/// Popover content: one animated bar per rate-limit window, plus the
-/// service status of the Anthropic platform.
+/// Popover redesenhado em superfície escura fosca com textura dot-matrix,
+/// anéis circulares de resumo, barras táteis por janela e status da plataforma.
 struct UsagePanel: View {
     @ObservedObject var store: UsageStore
+    @ObservedObject var memory: MemoryMonitor
     var onRefresh: () -> Void
     var onOpenMenu: (NSView) -> Void
     var onUpdate: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 9) {
             header
 
             let hasSecond = AppLogin.second.isSignedIn
-            account(hasSecond ? store.email ?? L("Account 1") : nil, usage: store.usage, error: store.usageError)
+            claudeCard(title: hasSecond ? (store.email ?? L("Account 1")) : "Claude",
+                       usage: store.usage,
+                       error: store.usageError)
+
             if hasSecond {
-                account(store.secondEmail ?? L("Account 2"), usage: store.secondUsage, error: store.secondError)
+                claudeCard(title: store.secondEmail ?? L("Account 2"),
+                           usage: store.secondUsage,
+                           error: store.secondError)
+            }
+
+            if store.showAntigravity {
+                antigravityCard
+            }
+
+            if Preferences.showMemoryInNotch, let snapshot = memory.snapshot {
+                memoryCard(snapshot)
             }
 
             if let update = store.availableUpdate {
                 updateBanner(update)
             }
 
-            Divider()
             statusFooter
         }
-        .padding(16)
-        .frame(width: 300)
+        .padding(12)
+        .frame(width: 316)
+        .background(
+            ZStack {
+                Color.obsidianSurface
+                DotMatrixBackground(opacity: 0.08)
+            }
+        )
+        .preferredColorScheme(.dark)
     }
 
+    // MARK: - Header
+
     private var header: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text(L("Plan usage limits"))
                 .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
             Spacer()
             Button(action: onRefresh) {
-                Image(systemName: "arrow.clockwise")
-                    .rotationEffect(.degrees(store.isRefreshing && !Preferences.reduceMotion ? 360 : 0))
-                    .animation(store.isRefreshing && !Preferences.reduceMotion
-                               ? .linear(duration: 0.9).repeatForever(autoreverses: false)
-                               : .default,
-                               value: store.isRefreshing)
+                RefreshIcon(spinning: store.isRefreshing && !Preferences.reduceMotion)
+                    .frame(width: 24, height: 24)
+                    .background(Color.obsidianInset, in: Circle())
+                    .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .help(L("Refresh now"))
 
             MenuButton(action: onOpenMenu)
-                .frame(width: 16, height: 16)
+                .frame(width: 24, height: 24)
+                .background(Color.obsidianInset, in: Circle())
+                .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
         }
     }
 
-    /// O título só aparece com duas contas; com uma o painel fica como sempre.
-    @ViewBuilder
-    private func account(_ title: String?, usage: UsageSnapshot?, error: String?) -> some View {
-        if let title {
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle)
-        }
-        if let usage {
-            VStack(spacing: 12) {
-                ForEach(Array(usage.rows.enumerated()), id: \.offset) { index, row in
-                    UsageRow(title: row.title,
-                             subtitle: row.subtitle,
-                             window: row.window,
-                             delay: Double(index) * 0.07)
+    // MARK: - Cards por serviço
+
+    private func claudeCard(title: String, usage: UsageSnapshot?, error: String?) -> some View {
+        let session = usage?.session
+        let tint: Color = error != nil ? .gray : .claudeOrange
+
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                CircularRingGauge(fraction: session?.fraction ?? 0,
+                                  color: tint,
+                                  size: 36,
+                                  lineWidth: 3) {
+                    ClaudeMascot(color: .white, pixel: 0.95)
                 }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let resetsAt = session?.resetsAt {
+                        ResetLabel(date: resetsAt)
+                    } else {
+                        Text(L("5-hour window"))
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.48))
+                    }
+                }
+
+                Spacer()
+
+                Text(session.map { "\(Int($0.utilization.rounded()))%" } ?? "–")
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundColor(.white)
+                    .contentTransition(.numericText())
             }
-            .opacity(error == nil ? 1 : 0.55)
-        } else if error == nil {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity)
-        }
 
-        if let error {
-            errorBox(error, stale: usage != nil)
+            if let usage {
+                VStack(spacing: 9) {
+                    ForEach(Array(usage.rows.enumerated()), id: \.offset) { _, row in
+                        UsageRow(title: row.title,
+                                 subtitle: row.subtitle,
+                                 window: row.window,
+                                 color: tint)
+                    }
+                }
+                .opacity(error == nil ? 1 : 0.55)
+            } else if error == nil {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            }
+
+            if let error {
+                errorBox(error, stale: usage != nil)
+            }
         }
+        .padding(12)
+        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
     }
 
-    private func errorBox(_ message: String, stale: Bool) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(message).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
-                if let lastGood = store.lastGoodUpdate, stale {
-                    Text(L("Showing data from %@.", Formatters.absolute(from: lastGood)))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+    private var antigravityCard: some View {
+        let primary = store.antigravity?.primarySession
+        let tint: Color = store.antigravityError != nil ? .gray : .antigravityMint
+
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                CircularRingGauge(fraction: primary?.fraction ?? 0,
+                                  color: tint,
+                                  size: 36,
+                                  lineWidth: 3) {
+                    AntigravityIcon(color: .white, size: 14)
                 }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Google Antigravity")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                    if let resetsAt = primary?.resetsAt {
+                        ResetLabel(date: resetsAt)
+                    } else {
+                        Text(L("5-hour window"))
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.48))
+                    }
+                }
+
+                Spacer()
+
+                Text(primary.map { "\(Int($0.utilization.rounded()))%" } ?? "–")
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundColor(.white)
+                    .contentTransition(.numericText())
+            }
+
+            if let agy = store.antigravity, !agy.groups.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(Array(agy.groups.enumerated()), id: \.offset) { _, group in
+                        antigravityGroupRow(group, color: tint)
+                    }
+                }
+                .opacity(store.antigravityError == nil ? 1 : 0.55)
+            } else if store.antigravityError == nil {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            }
+
+            if let error = store.antigravityError {
+                errorBox(error, stale: store.antigravity != nil)
             }
         }
         .padding(10)
+        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
+    }
+
+    private func antigravityGroupRow(_ group: AntigravityUsageSnapshot.Group, color: Color) -> some View {
+        let primary = group.fiveHour ?? group.weekly
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(group.name)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.85))
+                    .lineLimit(1)
+                Spacer()
+                if let primary {
+                    Text(L("%d%% used", Int(primary.utilization.rounded())))
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundColor(color)
+                }
+            }
+
+            if let primary {
+                TactileProgressBar(fraction: primary.fraction, color: color, height: 5)
+            }
+
+            HStack {
+                if let weekly = group.weekly {
+                    Text("\(L("Weekly")) \(Int(weekly.utilization.rounded()))%")
+                        .font(.system(size: 9.5).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.45))
+                }
+                Spacer()
+                if let resetsAt = primary?.resetsAt {
+                    ResetLabel(date: resetsAt)
+                }
+            }
+        }
+    }
+
+    private func memoryCard(_ snapshot: MemorySnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "memorychip")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.memoryAmber)
+                Text(L("Memory"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white)
+                Spacer()
+                Text(snapshot.summary)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundColor(.memoryAmber)
+            }
+
+            TactileProgressBar(fraction: snapshot.fraction, color: .memoryAmber, height: 6)
+
+            HStack(spacing: 0) {
+                memoryPillStat(L("App"), bytes: snapshot.appBytes)
+                Spacer()
+                memoryPillStat(L("Wired"), bytes: snapshot.wiredBytes)
+                Spacer()
+                memoryPillStat(L("Compressed"), bytes: snapshot.compressedBytes)
+            }
+        }
+        .padding(12)
+        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
+    }
+
+    private func memoryPillStat(_ label: String, bytes: UInt64) -> some View {
+        let gb = Double(bytes) / 1_073_741_824
+        return HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundColor(.white.opacity(0.45))
+            Text(String(format: "%.1f GB", gb))
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundColor(.white.opacity(0.78))
+        }
+    }
+
+    // MARK: - Banners e rodapé
+
+    private func errorBox(_ message: String, stale: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.memoryAmber)
+                .font(.system(size: 11))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let lastGood = store.lastGoodUpdate, stale {
+                    Text(L("Showing data from %@.", Formatters.absolute(from: lastGood)))
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.5))
+                }
+            }
+        }
+        .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.memoryAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func updateBanner(_ update: UsageStore.AvailableUpdate) -> some View {
@@ -98,12 +302,15 @@ struct UsagePanel: View {
             Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
             Text(L("Version %@ available", update.version))
                 .font(.system(size: 11))
+                .foregroundColor(.white)
             Spacer()
-            Text(update.url == nil ? L("Install") : L("Download")).font(.system(size: 11, weight: .semibold))
+            Text(update.url == nil ? L("Install") : L("Download"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.blue)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .onTapGesture(perform: onUpdate)
         .help(update.url == nil ? L("Install the update now") : L("Open the release on GitHub"))
@@ -119,11 +326,12 @@ struct UsagePanel: View {
                 Text(AppInfo.versionLabel)
             }
             .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+            .foregroundColor(.white.opacity(0.35))
             .contentShape(Rectangle())
             .onTapGesture { NSWorkspace.shared.open(AppInfo.publisherURL) }
             .help(L("Open the %@ repository", AppInfo.publisher))
         }
+        .padding(.top, 2)
     }
 
     private var serviceStatus: some View {
@@ -134,13 +342,13 @@ struct UsagePanel: View {
                 .frame(width: 7, height: 7)
             Text(store.status?.status.description ?? L("Status unavailable"))
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundColor(.white.opacity(0.65))
                 .lineLimit(1)
             Spacer()
             if let lastUpdate = store.lastUpdate {
                 Text(Formatters.absolute(from: lastUpdate))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.38))
             }
         }
         .contentShape(Rectangle())
@@ -148,61 +356,63 @@ struct UsagePanel: View {
     }
 }
 
-/// A single window: label, live countdown, and a bar that animates to the
-/// new utilization whenever a refresh lands.
+/// Uma janela de limite: rótulo, barra tátil e countdown ao vivo.
+/// Renderiza já no valor atual ao abrir o popover (sem "saltar" de 0 na abertura)
+/// e anima suavemente quando uma nova leitura chega.
 private struct UsageRow: View {
     let title: String
     let subtitle: String
     let window: UsageWindow
-    let delay: Double
-
-    @State private var shown: Double = 0
+    let color: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.system(size: 12, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.85))
+                    .lineLimit(1)
                 Spacer()
                 Text(L("%d%% used", Int(window.utilization.rounded())))
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color.claudeOrange)
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    .foregroundColor(color)
                     .contentTransition(.numericText())
             }
 
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.08))
-                    Capsule()
-                        .fill(LinearGradient(colors: [Color.claudeOrange.opacity(0.75), .claudeOrange],
-                                             startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(3, geometry.size.width * shown))
-                }
-            }
-            .frame(height: 6)
+            TactileProgressBar(fraction: window.fraction, color: color, height: 5)
 
             HStack {
-                Text(subtitle).font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(subtitle)
+                    .font(.system(size: 9.5))
+                    .foregroundColor(.white.opacity(0.42))
                 Spacer()
                 if let resetsAt = window.resetsAt {
                     ResetLabel(date: resetsAt)
                 }
             }
         }
-        .onAppear {
-            // Reduce Motion: land on the value instead of springing into it.
-            guard !Preferences.reduceMotion else { shown = window.fraction; return }
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(delay)) {
-                shown = window.fraction
-            }
-        }
-        .onChange(of: window.fraction) { newValue in
-            guard !Preferences.reduceMotion else { shown = newValue; return }
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.85)) { shown = newValue }
+    }
+}
+
+/// Ícone de atualização que gira via TimelineView sem vazar animações
+/// `.repeatForever` para views vizinhas na abertura do popover.
+private struct RefreshIcon: View {
+    let spinning: Bool
+
+    var body: some View {
+        TimelineView(.animation(paused: !spinning)) { context in
+            let angle = spinning
+                ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360
+                : 0
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white.opacity(0.75))
+                .rotationEffect(.degrees(angle))
         }
     }
 }
 
-/// Ticks every second so the "Reinicia em 2 h 46 min" countdown stays live.
+/// Atualiza a cada segundo para manter o countdown ao vivo.
 private struct ResetLabel: View {
     let date: Date
 
@@ -212,22 +422,23 @@ private struct ResetLabel: View {
             Text(remaining > 0 && remaining < 12 * 3600
                  ? L("Resets in %@", Formatters.countdown(to: date, now: context.date))
                  : L("Resets %@", Formatters.absolute(from: date)))
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.system(size: 9.5).monospacedDigit())
+                .foregroundColor(.white.opacity(0.5))
         }
     }
 }
 
-/// Bridges the settings NSMenu, which needs a real NSView to anchor to.
+/// Ponte para o NSMenu de opções, ancorado numa NSView real.
 private struct MenuButton: NSViewRepresentable {
     let action: (NSView) -> Void
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: "ellipsis.circle",
+        let button = NSButton(image: NSImage(systemSymbolName: "ellipsis",
                                              accessibilityDescription: L("Options"))!,
                               target: context.coordinator,
                               action: #selector(Coordinator.fire(_:)))
         button.isBordered = false
+        button.contentTintColor = .white.withAlphaComponent(0.75)
         button.toolTip = L("Options")
         return button
     }
@@ -245,22 +456,13 @@ private struct MenuButton: NSViewRepresentable {
     }
 }
 
-extension Color {
-    /// O laranja do Claude Code (#D77757): a cor única do uso, no painel e no notch.
-    static let claudeOrange = Color(nsColor: .claudeOrange)
-}
-
-extension NSColor {
-    static let claudeOrange = NSColor(srgbRed: 215 / 255, green: 119 / 255, blue: 87 / 255, alpha: 1)
-}
-
 extension Severity {
     var swiftUIColor: Color {
         switch self {
-        case .operational: return .green
-        case .degraded: return .yellow
-        case .partialOutage: return .orange
-        case .majorOutage: return .red
+        case .operational: return .antigravityMint
+        case .degraded: return .memoryAmber
+        case .partialOutage: return .claudeOrange
+        case .majorOutage: return Color(red: 1, green: 0.38, blue: 0.35)
         case .maintenance: return .blue
         case .unknown: return .gray
         }

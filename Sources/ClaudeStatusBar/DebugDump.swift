@@ -19,6 +19,19 @@ enum DebugDump {
             } catch {
                 print(L("Error: %@", error.localizedDescription))
             }
+            if Preferences.showAntigravity {
+                print("\nGoogle Antigravity")
+                do {
+                    let agy = try await AntigravityFetcher().fetch()
+                    for row in agy.rows {
+                        let reset = row.window.resetsAt.map { Formatters.absolute(from: $0) } ?? "—"
+                        let label = "\(row.title) (\(row.subtitle))".padding(toLength: 32, withPad: " ", startingAt: 0)
+                        print("\(label) \(String(format: "%5.1f", row.window.utilization))%  \(L("resets %@", reset))")
+                    }
+                } catch {
+                    print(L("Error: %@", error.localizedDescription))
+                }
+            }
         }
         semaphore.wait()
     }

@@ -10,7 +10,7 @@ Widget de barra de menus para macOS que mostra, de forma animada, os
 **limites de uso do plano Claude** — a mesma informação do `/usage` do
 Claude Code — mais o status da plataforma.
 
-Versão atual: **1.4.0** (ver [CHANGELOG.md](CHANGELOG.md)).
+Versão atual: **1.5.0** (ver [CHANGELOG.md](CHANGELOG.md)).
 
 ## Instalação
 
@@ -129,20 +129,26 @@ porcentagem** ou **ponto**. O **modo discreto** encolhe tudo para um pontinho
 esmaecido enquanto a sessão está abaixo de 25/50/75% — sem nunca esconder o
 ícone, que continua clicável.
 
-**No notch do MacBook** (menu → **Mostrar no notch**): o mascote do Claude
-Code e a porcentagem ficam logo à direita do notch, no lugar do ícone da barra,
-e o uso de memória RAM do Mac aparece à esquerda (opcional em **Mostrar memória
-do Mac no notch**). Com o mouse em cima, desce um card no estilo Live Activity
-com a sessão em barras, o tempo até o reset, a semana e a memória em GB. Clique
-abre o painel; clique direito, o menu. Sem tela com notch (monitor externo,
-tampa fechada), o ícone volta para a barra de menus.
+**Modos de exibição** (menu → **Modo de exibição**):
+- **Barra de menus**: o anel/porcentagem clássico no topo.
+- **Notch** (MacBooks com notch): memória RAM do Mac à esquerda e mascote
+  animado do Claude à direita; no hover, desce um card escuro com anéis
+  circulares para Claude e Google Antigravity mais barra tátil de RAM.
+- **Lateral direita** (qualquer monitor): faixa vertical fundida à borda
+  direita com anéis circulares (Claude, Google Antigravity e RAM), card
+  flutuante ao passar o mouse e alça inferior arrastável para ajustar a altura.
+
+O suporte ao **Google Antigravity** (menu → **Mostrar Google Antigravity**) lê
+as cotas pelo comando oficial `agy usage --json` do Antigravity CLI,
+reaproveitando o login local.
 
 <p align="center">
   <img src="docs/notch.png" width="460" alt="A faixa no notch fechada, só com o mascote e 24%, e aberta, com a sessão em barras, o reset e a semana">
 </p>
 
 Com **Reduzir Movimento** ligado em Acessibilidade, o anel salta direto para o
-valor, não pulsa em 95%, e as barras do painel não usam spring.
+valor, não pulsa em 95%, as micro-animações dos ícones pausam e as transições
+de spring ficam desligadas.
 
 A interface é localizada: **inglês** (base) e **português do Brasil**, seguindo
 o idioma do sistema.
@@ -166,10 +172,12 @@ Barras animam com spring ao carregar e a cada mudança de valor, o
 percentual usa `contentTransition(.numericText())`, e o contador
 "Reinicia em…" corre em tempo real (TimelineView de 1 s).
 
-Clique com o botão direito (ou no `⋯`) abre as opções: intervalo de
-atualização (1 / 5 / 15 / 30 min), estilo da barra de menus, modo discreto,
-avisos em 80% e 95%, verificação automática de atualizações, abrir no login,
-e o link do status page.
+Clique com o botão direito (ou no `⋯` / alça inferior da lateral direita) abre
+as opções: intervalo de atualização (1 / 5 / 15 / 30 min), **modo de exibição**
+(barra de menus / notch / lateral direita), estilo da barra de menus, modo
+discreto, **mostrar memória do Mac**, **mostrar Google Antigravity**, avisos em
+80% e 95%, verificação automática de atualizações, abrir no login e link do
+status page.
 
 ## Atualizações
 
@@ -209,11 +217,18 @@ variável, o app é empacotado sem auto-update de propósito.
 
 ## De onde vêm os dados
 
-- **Uso:** `GET https://api.anthropic.com/api/oauth/usage` com o token OAuth
+- **Uso do Claude:** `GET https://api.anthropic.com/api/oauth/usage` com o token OAuth
   local (`~/.claude/.credentials.json`, com fallback para o item de keychain
   `Claude Code-credentials`). É o mesmo endpoint que alimenta o `/usage`.
   **API não oficial** — pode mudar sem aviso. O token só sai do processo no
   header `Authorization` para a api.anthropic.com.
+- **Uso do Google Antigravity:** comando oficial `agy usage --json` do
+  [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage),
+  reaproveitando o login local do Antigravity (opcional; liga sozinho quando
+  `agy` está instalado).
+- **Memória RAM do Mac:** leitura local via `host_statistics64` (fórmula do
+  Monitor de Atividade: App + Residente + Compactada) e pressão do kernel via
+  `sysctl`, sem processos externos.
 - **Status da plataforma:** `status.anthropic.com/api/v2/summary.json`.
 
 O endpoint separa os pedidos por `User-Agent`: qualquer coisa que não pareça
@@ -233,18 +248,23 @@ Intervalos disponíveis: 1 / 5 / 15 / 30 min (padrão 5 min).
 
 | Arquivo | Papel |
 | --- | --- |
-| `App.swift` | Entry point, política `.accessory`, flag `--dump` |
-| `AppDelegate.swift` | NSStatusItem, popover, menu de opções |
+| `App.swift` | Entry point, política `.accessory`, flags `--dump`, `--version`, `--check-updates` |
+| `AppDelegate.swift` | NSStatusItem, popover, overlays (Notch / Lateral direita), menu de opções |
+| `DesignSystem.swift` | Paleta por serviço, `DotMatrixBackground`, `CircularRingGauge`, `TactileProgressBar`, `ClaudeMascot` e `AntigravityIcon` animados |
+| `NotchOverlay.swift` | Live Activity no notch com orelha de memória, anéis duplos e barra tátil de RAM |
+| `SideDockOverlay.swift` | Dock lateral direito com curvas côncavas, card flutuante no hover e alça arrastável |
+| `MemoryMonitor.swift` | Leitura local de memória RAM via `host_statistics64` e pressão do kernel |
+| `AntigravityFetcher.swift` | Leitura de cotas do Google Antigravity via `agy usage --json` |
 | `MenuBarGauge.swift` | Anel animado desenhado na barra de menus |
-| `UsagePanel.swift` | Painel SwiftUI com barras animadas e countdown |
+| `UsagePanel.swift` | Popover SwiftUI escuro fosco com cards por serviço e countdown |
 | `UsageStore.swift` | Polling, notificações de limiar, formatadores |
-| `UsageFetcher.swift` / `UsageModel.swift` | Endpoint de uso e modelo |
-| `Credentials.swift` | Leitura do token OAuth local |
-| `StatusFetcher.swift` / `StatusModel.swift` | Status page |
+| `UsageFetcher.swift` / `UsageModel.swift` | Endpoint de uso do Claude e modelo |
+| `Credentials.swift` / `AppLogin.swift` | Login OAuth próprio (até 2 contas) e leitura do token local |
+| `StatusFetcher.swift` / `StatusModel.swift` | Status page da Anthropic |
 | `AppInfo.swift` | Versão e nome lidos do bundle |
-| `Preferences.swift` / `Notifier.swift` | Ajustes e notificações locais |
+| `Preferences.swift` / `Notifier.swift` | Ajustes (`DisplayMode`, toggles, posição da lateral) e notificações locais |
 | `Localization.swift` | Helper `L("…")`; strings em `Resources/*.lproj` |
-| `Updater.swift` | Sparkle: appcast, download e instalação in-place |
+| `Updater.swift` / `UpdateChecker.swift` | Sparkle (appcast, download e instalação in-place) e fallback via GitHub |
 
 ## Licença
 

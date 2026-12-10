@@ -5,6 +5,31 @@ versionamento conforme [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [1.5.0] — 2026-12-10
+
+### Adicionado
+
+- **Google Antigravity.** Leitura oficial das cotas via `agy usage --json`
+  (Antigravity CLI), com suporte no painel, no card expandido do notch, na
+  lateral direita e no `--dump`. Controlado no menu em "Mostrar Google
+  Antigravity".
+- **Modo Lateral direita ("Side dock").** Novo submenu **Modo de exibição**
+  (`Barra de menus` / `Notch` / `Lateral direita`): faixa preta fundida à borda
+  direita da tela com curvas côncavas, anéis circulares por serviço, card
+  flutuante ao passar o mouse em cada anel e alça inferior arrastável para
+  ajustar e salvar a posição vertical (clique abre as opções). Funciona em
+  qualquer monitor, com ou sem notch.
+- **Micro-animações nos ícones.** Loop em pixel art no mascote do Claude
+  (piscada, passinhos e saltinho) e levitação com centelha orbitando no ícone
+  do Google Antigravity (respeitando Reduzir Movimento).
+
+### Alterado
+
+- **Redesign do notch expandido e do popover.** Superfície escura fosca com
+  textura dot-matrix, anéis circulares lado a lado (Claude em laranja `#D77757`,
+  Antigravity em verde-menta `#34D399` e memória RAM em âmbar `#F5B73B`) e barra
+  tátil em cápsula para a memória do Mac.
+
 ## [1.4.0] — 2026-12-10
 
 ### Adicionado

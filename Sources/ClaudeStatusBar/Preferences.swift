@@ -22,6 +22,21 @@ enum MenuBarStyle: String, CaseIterable {
     }
 }
 
+/// Where the compact status surface lives on screen.
+enum DisplayMode: String, CaseIterable {
+    case menuBar
+    case notch
+    case sideDock
+
+    var title: String {
+        switch self {
+        case .menuBar: return L("Menu bar")
+        case .notch: return L("Notch")
+        case .sideDock: return L("Side dock")
+        }
+    }
+}
+
 /// User-tunable settings, persisted in UserDefaults.
 enum Preferences {
     private static let refreshKey = "refreshInterval"
@@ -32,7 +47,10 @@ enum Preferences {
     private static let checkUpdatesKey = "checkForUpdates"
     private static let notifiedVersionKey = "lastNotifiedVersion"
     private static let notchKey = "showInNotch"
+    private static let displayModeKey = "displayMode"
+    private static let sideDockYKey = "sideDockYFraction"
     private static let notchMemoryKey = "showMemoryInNotch"
+    private static let antigravityKey = "showAntigravity"
 
     /// The usage endpoint throttles aggressively, so a minute is the floor.
     static let refreshChoices: [TimeInterval] = [60, 300, 900, 1800]
@@ -86,11 +104,32 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: notifiedVersionKey) }
     }
 
-    /// Desligado por padrão: a faixa no notch é visível demais para aparecer
-    /// sem o usuário pedir numa atualização.
+    /// Onde o indicador principal aparece: barra de menus, notch ou lateral direita.
+    /// Migra automaticamente a antiga preferência booleana `showInNotch`.
+    static var displayMode: DisplayMode {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: displayModeKey),
+               let mode = DisplayMode(rawValue: raw) {
+                return mode
+            }
+            return UserDefaults.standard.bool(forKey: notchKey) ? .notch : .menuBar
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: displayModeKey)
+            UserDefaults.standard.set(newValue == .notch, forKey: notchKey)
+        }
+    }
+
+    /// Posição vertical salva do dock lateral (0 = base, 1 = topo da área útil).
+    static var sideDockYFraction: Double? {
+        get { UserDefaults.standard.object(forKey: sideDockYKey) as? Double }
+        set { UserDefaults.standard.set(newValue, forKey: sideDockYKey) }
+    }
+
+    /// Compatibilidade com leitores antigos.
     static var showInNotch: Bool {
-        get { UserDefaults.standard.bool(forKey: notchKey) }
-        set { UserDefaults.standard.set(newValue, forKey: notchKey) }
+        get { displayMode == .notch }
+        set { displayMode = newValue ? .notch : .menuBar }
     }
 
     /// Ligado por padrão quando o notch está ativo: exibe o uso de memória do
@@ -98,6 +137,14 @@ enum Preferences {
     static var showMemoryInNotch: Bool {
         get { UserDefaults.standard.object(forKey: notchMemoryKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: notchMemoryKey) }
+    }
+
+    /// Exibe as cotas do Google Antigravity (via `agy usage --json`) no painel
+    /// e no card expandido do notch. Liga automaticamente quando o CLI `agy` já
+    /// está instalado, podendo ser alternado no menu.
+    static var showAntigravity: Bool {
+        get { UserDefaults.standard.object(forKey: antigravityKey) as? Bool ?? AntigravityFetcher.isInstalled }
+        set { UserDefaults.standard.set(newValue, forKey: antigravityKey) }
     }
 
     /// Follows the system setting; when on, the gauge snaps instead of easing,
