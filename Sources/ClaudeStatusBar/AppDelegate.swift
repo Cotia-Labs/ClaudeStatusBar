@@ -10,8 +10,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover!
     private let store = UsageStore()
     private let memory = MemoryMonitor()
+    private let activityMonitor = ClaudeActivityMonitor()
     private var notch: NotchOverlay!
     private var sideDock: SideDockOverlay!
+    private var desktopPet: DesktopPetOverlay!
+    private var customizer: MascotCustomizerController!
     private var lastPopoverClose = Date.distantPast
     private var cancellables: Set<AnyCancellable> = []
 
@@ -64,8 +67,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         sideDock.onVisibilityChange = { [weak self] _ in self?.syncStatusItemVisibility() }
         sideDock.canExpand = { [weak self] in self?.popover.isShown != true }
 
+        desktopPet = DesktopPetOverlay(
+            monitor: activityMonitor,
+            onOpenCustomizer: { [weak self] in self?.openMascotCustomizer() },
+            onToggleHooks: { [weak self] in _ = self?.toggleClaudeHooksAction() },
+            onHidePet: { [weak self] in self?.setDesktopPetVisible(false) }
+        )
+
+        customizer = MascotCustomizerController(
+            monitor: activityMonitor,
+            onAppearanceChange: { [weak self] in self?.desktopPet.refreshAppearance() },
+            onParachuteTest: { [weak self] in self?.desktopPet.triggerParachuteDrop() },
+            onToggleHooks: { [weak self] in self?.toggleClaudeHooksAction() ?? ClaudeHooksInstaller.isInstalled }
+        )
+
         syncMemoryMonitor()
         applyOverlays()
+        desktopPet.apply()
 
         observeStore()
         store.start()
@@ -200,6 +218,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(toggle(L("Show Google Antigravity"),
                             #selector(toggleAntigravity),
                             on: Preferences.showAntigravity))
+        menu.addItem(toggle(L("Desktop mascot"),
+                            #selector(toggleDesktopPet),
+                            on: Preferences.showDesktopPet))
+
+        let customizerItem = NSMenuItem(title: L("Customize mascot…"),
+                                        action: #selector(openMascotCustomizer),
+                                        keyEquivalent: "")
+        customizerItem.target = self
+        menu.addItem(customizerItem)
+
+        let hooksTitle = ClaudeHooksInstaller.isInstalled
+            ? L("Disconnect Claude Code hooks")
+            : L("Connect Claude Code hooks")
+        let hooksItem = NSMenuItem(title: hooksTitle,
+                                   action: #selector(toggleClaudeHooks),
+                                   keyEquivalent: "")
+        hooksItem.target = self
+        menu.addItem(hooksItem)
+
         menu.addItem(toggle(L("Warn at 80% and 95%"),
                             #selector(toggleNotify),
                             on: Preferences.notifyOnChange))
@@ -338,6 +375,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         Preferences.showAntigravity.toggle()
         applyOverlays()
         store.antigravityPreferenceChanged()
+    }
+
+    @objc private func toggleDesktopPet() {
+        setDesktopPetVisible(!Preferences.showDesktopPet)
+    }
+
+    private func setDesktopPetVisible(_ visible: Bool) {
+        Preferences.showDesktopPet = visible
+        desktopPet.apply()
+    }
+
+    @objc private func openMascotCustomizer() {
+        customizer.show()
+    }
+
+    @objc private func toggleClaudeHooks() {
+        _ = toggleClaudeHooksAction()
+    }
+
+    @discardableResult
+    private func toggleClaudeHooksAction() -> Bool {
+        do {
+            if ClaudeHooksInstaller.isInstalled {
+                try ClaudeHooksInstaller.uninstall()
+            } else {
+                try ClaudeHooksInstaller.install()
+                if !Preferences.showDesktopPet {
+                    setDesktopPetVisible(true)
+                }
+            }
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.messageText = L("Could not update Claude Code hooks")
+            alert.runModal()
+        }
+        return ClaudeHooksInstaller.isInstalled
     }
 
     @objc private func toggleNotify() {

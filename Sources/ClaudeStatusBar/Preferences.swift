@@ -51,6 +51,12 @@ enum Preferences {
     private static let sideDockYKey = "sideDockYFraction"
     private static let notchMemoryKey = "showMemoryInNotch"
     private static let antigravityKey = "showAntigravity"
+    private static let desktopPetKey = "showDesktopPet"
+    private static let mascotBodyColorKey = "mascotBodyColor"
+    private static let mascotHatKey = "mascotHat"
+    private static let mascotHatColorKey = "mascotHatColor"
+    private static let mascotEyewearKey = "mascotEyewear"
+    private static let mascotExtraKey = "mascotExtra"
 
     /// The usage endpoint throttles aggressively, so a minute is the floor.
     static let refreshChoices: [TimeInterval] = [60, 300, 900, 1800]
@@ -145,6 +151,36 @@ enum Preferences {
     static var showAntigravity: Bool {
         get { UserDefaults.standard.object(forKey: antigravityKey) as? Bool ?? AntigravityFetcher.isInstalled }
         set { UserDefaults.standard.set(newValue, forKey: antigravityKey) }
+    }
+
+    /// Mascote do Claude caminhando na base da tela. Ligado por padrão.
+    static var showDesktopPet: Bool {
+        get { UserDefaults.standard.object(forKey: desktopPetKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: desktopPetKey) }
+    }
+
+    /// Personalização salva do mascote (cor do corpo, chapéu/acessório e óculos).
+    static var mascotAppearance: MascotAppearance {
+        get {
+            let body = UserDefaults.standard.string(forKey: mascotBodyColorKey)
+                .flatMap(MascotColorPreset.init(rawValue:)) ?? .claudeOrange
+            let hat = UserDefaults.standard.string(forKey: mascotHatKey)
+                .flatMap(MascotHat.init(rawValue:)) ?? .none
+            let hatColor = UserDefaults.standard.string(forKey: mascotHatColorKey)
+                .flatMap(MascotAccessoryColor.init(rawValue:)) ?? .royalBlue
+            let eyewear = UserDefaults.standard.string(forKey: mascotEyewearKey)
+                .flatMap(MascotEyewear.init(rawValue:)) ?? .none
+            let extra = UserDefaults.standard.string(forKey: mascotExtraKey)
+                .flatMap(MascotExtra.init(rawValue:)) ?? .none
+            return MascotAppearance(bodyColor: body, hat: hat, hatColor: hatColor, eyewear: eyewear, extra: extra)
+        }
+        set {
+            UserDefaults.standard.set(newValue.bodyColor.rawValue, forKey: mascotBodyColorKey)
+            UserDefaults.standard.set(newValue.hat.rawValue, forKey: mascotHatKey)
+            UserDefaults.standard.set(newValue.hatColor.rawValue, forKey: mascotHatColorKey)
+            UserDefaults.standard.set(newValue.eyewear.rawValue, forKey: mascotEyewearKey)
+            UserDefaults.standard.set(newValue.extra.rawValue, forKey: mascotExtraKey)
+        }
     }
 
     /// Follows the system setting; when on, the gauge snaps instead of easing,

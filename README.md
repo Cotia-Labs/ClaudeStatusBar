@@ -10,7 +10,7 @@ Widget de barra de menus para macOS que mostra, de forma animada, os
 **limites de uso do plano Claude** — a mesma informação do `/usage` do
 Claude Code — mais o status da plataforma.
 
-Versão atual: **1.5.0** (ver [CHANGELOG.md](CHANGELOG.md)).
+Versão atual: **1.6.0** (ver [CHANGELOG.md](CHANGELOG.md)).
 
 ## Instalação
 
@@ -142,6 +142,16 @@ O suporte ao **Google Antigravity** (menu → **Mostrar Google Antigravity**) l�
 as cotas pelo comando oficial `agy usage --json` do Antigravity CLI,
 reaproveitando o login local.
 
+**Mascote na tela & Estúdio do Mascote** (menu → **Mascote na tela** /
+**Personalizar mascote…**): o mascote em pixel art passeia pela base da tela,
+abre paraquedas ao ser solto no ar e pode ser conectado aos **Hooks do Claude
+Code** (menu → **Conectar hooks do Claude Code**) para mostrar ao vivo quando o
+Claude está codando (café + laptop), pensando, perguntando (balão popup),
+invocando subagentes (mini-robôs CRT caindo de paraquedas) ou comemorando
+(foguete). No **Estúdio**, personalize entre 10 cores, 15 chapéus, 8 óculos,
+14 extras/veículos (Skate, Carro F1, Barco Viking, Jaleco, Capa e mais) e
+10 estilos prontos.
+
 <p align="center">
   <img src="docs/notch.png" width="460" alt="A faixa no notch fechada, só com o mascote e 24%, e aberta, com a sessão em barras, o reset e a semana">
 </p>
@@ -248,9 +258,13 @@ Intervalos disponíveis: 1 / 5 / 15 / 30 min (padrão 5 min).
 
 | Arquivo | Papel |
 | --- | --- |
-| `App.swift` | Entry point, política `.accessory`, flags `--dump`, `--version`, `--check-updates` |
-| `AppDelegate.swift` | NSStatusItem, popover, overlays (Notch / Lateral direita), menu de opções |
+| `App.swift` | Entry point, política `.accessory`, flags `--dump`, `--version`, `--check-updates`, `--hook` |
+| `AppDelegate.swift` | NSStatusItem, popover, overlays (Notch / Lateral direita / Mascote), menu de opções |
 | `DesignSystem.swift` | Paleta por serviço, `DotMatrixBackground`, `CircularRingGauge`, `TactileProgressBar`, `ClaudeMascot` e `AntigravityIcon` animados |
+| `MascotStyle.swift` | Sprite pixel art modular em camadas, 10 cores, 15 chapéus, 8 óculos, 14 extras/veículos e mini-robôs subagentes |
+| `ClaudeActivityBridge.swift` | Ponte `--hook <Evento>` via `DistributedNotificationCenter`, `ClaudeActivityMonitor` e instalador seguro em `~/.claude/settings.json` |
+| `DesktopPetOverlay.swift` | Mascote caminhando na tela, física de paraquedas, balão popup e pool de janelas de subagentes |
+| `MascotCustomizerWindow.swift` | Estúdio do Mascote em UI obsidian com palco ao vivo, pré-visualizações e conexão com hooks |
 | `NotchOverlay.swift` | Live Activity no notch com orelha de memória, anéis duplos e barra tátil de RAM |
 | `SideDockOverlay.swift` | Dock lateral direito com curvas côncavas, card flutuante no hover e alça arrastável |
 | `MemoryMonitor.swift` | Leitura local de memória RAM via `host_statistics64` e pressão do kernel |

@@ -22,6 +22,14 @@ enum ClaudeStatusBarApp {
             return
         }
 
+        // `--hook <Evento>` recebe o payload JSON do Claude Code via stdin e
+        // notifica a instância em execução sem abrir interface.
+        if let hookIndex = CommandLine.arguments.firstIndex(of: "--hook"),
+           hookIndex + 1 < CommandLine.arguments.count {
+            ClaudeHookCLI.handle(eventName: CommandLine.arguments[hookIndex + 1])
+            return
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

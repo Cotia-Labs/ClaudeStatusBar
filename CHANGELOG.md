@@ -5,6 +5,30 @@ versionamento conforme [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [1.6.0] — 2026-12-10
+
+### Adicionado
+
+- **Mascote na tela (`Mascote na tela`).** O mascote em pixel art do Claude
+  caminha pela base da tela, pode ser arrastado (abrindo um paraquedas ao ser
+  solto no ar) e reage ao vivo ao Claude Code:
+  - **Codando** com caneca de café fumegante e laptop;
+  - **Pensando / Cozinhando** (frigideira com faíscas quando com chapéu de chef) e **Investigando** com lupa;
+  - **Perguntas e permissões:** abre um balão popup acima da cabeça com botão
+    "Ir para o Claude";
+  - **Subagentes:** delega com varinha mágica e invoca mini-robôs retrô CRT
+    caindo de paraquedas em `SubagentStart` / `SubagentStop`;
+  - **Comemorando:** aciona o lançamento de um foguete com controle remoto ao
+    concluir (`Stop`).
+- **Estúdio do Mascote (`Personalizar mascote…`).** Janela escura obsidian com
+  palco ao vivo, botões de aleatorizar/resetar e guarda-roupa em 4 abas:
+  10 cores do corpo, 15 chapéus/acessórios, 8 óculos/visores, 14 extras/trajes/veículos
+  (Skate, Carro F1, Barco Viking, Jaleco, Coração, Futebol, Faísca, Laço, Capa,
+  Mochila, Cachecol, Gravata e Corrente) e 10 combos prontos.
+- **Ponte com Hooks do Claude Code (`--hook`).** Opção no menu e no Estúdio
+  para conectar/desconectar os hooks oficiais em `~/.claude/settings.json`
+  (com backup automático e preservação dos hooks existentes).
+
 ## [1.5.0] — 2026-12-10
 
 ### Adicionado
