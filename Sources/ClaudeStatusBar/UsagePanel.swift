@@ -29,7 +29,7 @@ struct UsagePanel: View {
             }
 
             if Preferences.showMemoryInNotch, let snapshot = memory.snapshot {
-                memoryCard(snapshot)
+                macMetricsCard(snapshot)
             }
 
             if let update = store.availableUpdate {
@@ -228,22 +228,105 @@ struct UsagePanel: View {
         }
     }
 
-    private func memoryCard(_ snapshot: MemorySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "memorychip")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.memoryAmber)
-                Text(L("Memory"))
+    private func macMetricsCard(_ snapshot: MemorySnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: "laptopcomputer")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.cpuSky)
+                Text(L("Mac metrics"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.white)
                 Spacer()
-                Text(snapshot.summary)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundColor(.memoryAmber)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(thermalColor(memory.thermal))
+                        .frame(width: 6, height: 6)
+                    Text(memory.thermal.title)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.75))
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.06), in: Capsule())
+
+                Text(memory.uptimeText)
+                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.45))
             }
 
-            TactileProgressBar(fraction: snapshot.fraction, color: .memoryAmber, height: 6)
+            HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    CircularRingGauge(fraction: memory.cpu?.totalFraction ?? 0,
+                                      color: .cpuSky,
+                                      size: 32,
+                                      lineWidth: 2.8) {
+                        Image(systemName: "cpu")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("CPU"))
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.white.opacity(0.5))
+                        Text(memory.cpu.map { "\($0.percent)%" } ?? "–")
+                            .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundColor(.white)
+                        if let cpu = memory.cpu {
+                            Text("\(L("User")) \(cpu.userPercent)% · \(L("System")) \(cpu.systemPercent)%")
+                                .font(.system(size: 8.5).monospacedDigit())
+                                .foregroundColor(.white.opacity(0.45))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(width: 1, height: 32)
+
+                HStack(spacing: 8) {
+                    CircularRingGauge(fraction: snapshot.fraction,
+                                      color: .memoryAmber,
+                                      size: 32,
+                                      lineWidth: 2.8) {
+                        Image(systemName: "memorychip")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("Memory"))
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.white.opacity(0.5))
+                        Text("\(snapshot.percent)%")
+                            .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundColor(.white)
+                        Text(String(format: "%.1f/%.0f GB", snapshot.usedGB, snapshot.totalGB.rounded()))
+                            .font(.system(size: 8.5).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.45))
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if memory.cpuHistory.count >= 2 {
+                VStack(alignment: .leading, spacing: 3) {
+                    MiniSparkline(values: memory.cpuHistory, color: .cpuSky, height: 22)
+                    if let cpu = memory.cpu {
+                        HStack {
+                            Text(L("CPU load"))
+                                .font(.system(size: 9))
+                                .foregroundColor(.white.opacity(0.42))
+                            Spacer()
+                            Text(cpu.loadSummary)
+                                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                                .foregroundColor(.white.opacity(0.55))
+                        }
+                    }
+                }
+            }
 
             HStack(spacing: 0) {
                 memoryPillStat(L("App"), bytes: snapshot.appBytes)
@@ -251,9 +334,58 @@ struct UsagePanel: View {
                 memoryPillStat(L("Wired"), bytes: snapshot.wiredBytes)
                 Spacer()
                 memoryPillStat(L("Compressed"), bytes: snapshot.compressedBytes)
+                Spacer()
+                memoryPillStat(L("Swap"), bytes: snapshot.swapUsedBytes)
+            }
+
+            if memory.disk != nil || memory.battery != nil {
+                Divider().background(Color.obsidianBorder)
+
+                HStack(spacing: 10) {
+                    if let disk = memory.disk {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "internaldrive")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.6))
+                                Text(L("Disk"))
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.75))
+                                Spacer()
+                                Text(L("%@ free", String(format: "%.0fG", disk.freeGB)))
+                                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(.antigravityMint)
+                            }
+                            TactileProgressBar(fraction: disk.fraction, color: .white.opacity(0.75), height: 4)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    if let battery = memory.battery {
+                        let batteryColor: Color = battery.isCharging ? .antigravityMint
+                            : (battery.percent <= 20 ? .red : .memoryAmber)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
+                                Image(systemName: battery.symbolName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(batteryColor)
+                                Text(L("Battery"))
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.75))
+                                Spacer()
+                                Text(battery.shortStatus)
+                                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(batteryColor)
+                                    .lineLimit(1)
+                            }
+                            TactileProgressBar(fraction: battery.fraction, color: batteryColor, height: 4)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
             }
         }
-        .padding(12)
+        .padding(11)
         .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -263,13 +395,22 @@ struct UsagePanel: View {
 
     private func memoryPillStat(_ label: String, bytes: UInt64) -> some View {
         let gb = Double(bytes) / 1_073_741_824
-        return HStack(spacing: 4) {
+        return VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 10))
-                .foregroundColor(.white.opacity(0.45))
-            Text(String(format: "%.1f GB", gb))
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundColor(.white.opacity(0.78))
+                .font(.system(size: 8.5))
+                .foregroundColor(.white.opacity(0.42))
+            Text(String(format: "%.1fG", gb))
+                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                .foregroundColor(.white.opacity(0.82))
+        }
+    }
+
+    private func thermalColor(_ level: ThermalLevel) -> Color {
+        switch level {
+        case .nominal: return .antigravityMint
+        case .fair: return .memoryAmber
+        case .serious: return .claudeOrange
+        case .critical: return .red
         }
     }
 

@@ -84,6 +84,11 @@ final class UsageStore: ObservableObject {
         updater.applyPreference()
     }
 
+    /// Dispara uma notificação nativa pelo delegate único do `UNUserNotificationCenter`.
+    func sendNotification(title: String, body: String) {
+        notifier.notify(title: title, body: body)
+    }
+
     /// O que o item de menu e a faixa do painel disparam. Com Sparkle, abre a
     /// janela dele (que também instala); sem Sparkle, consulta a API do GitHub.
     func actOnUpdate() {

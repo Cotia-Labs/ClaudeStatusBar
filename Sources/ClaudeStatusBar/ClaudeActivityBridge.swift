@@ -114,6 +114,36 @@ enum ClaudeHookCLI {
 
 // MARK: - Monitor de Atividade do Claude Code (no app)
 
+struct MascotStatusInfo: Equatable, Sendable {
+    enum AccentKind: Equatable, Sendable {
+        case claude
+        case mint
+        case sky
+        case amber
+    }
+
+    let action: String
+    let detail: String?
+    let symbol: String
+    let accentKind: AccentKind
+    let startedAt: Date
+    let showTimer: Bool
+
+    init(action: String,
+         detail: String? = nil,
+         symbol: String,
+         accentKind: AccentKind = .claude,
+         startedAt: Date = Date(),
+         showTimer: Bool = true) {
+        self.action = action
+        self.detail = detail
+        self.symbol = symbol
+        self.accentKind = accentKind
+        self.startedAt = startedAt
+        self.showTimer = showTimer
+    }
+}
+
 struct MascotPopup: Identifiable, Equatable {
     enum Kind: Equatable {
         case question
@@ -138,6 +168,7 @@ struct SubagentPet: Identifiable, Equatable {
 final class ClaudeActivityMonitor: ObservableObject {
     @Published var activity: MascotActivity = .walking
     @Published var statusCaption: String?
+    @Published var statusInfo: MascotStatusInfo?
     @Published var activePopup: MascotPopup?
     @Published var subagents: [SubagentPet] = []
 
@@ -185,13 +216,16 @@ final class ClaudeActivityMonitor: ObservableObject {
 
         switch payload.event {
         case "SessionStart":
-            statusCaption = nil
+            clearStatus()
             activity = .walking
 
         case "UserPromptSubmit":
             activePopup = nil
             activity = .thinking
-            statusCaption = L("Thinking…")
+            setStatus(action: L("Thinking"),
+                      detail: L("Analyzing prompt…"),
+                      symbol: "sparkles",
+                      accent: .amber)
 
         case "PreToolUse":
             handleToolUse(toolName: payload.toolName, summary: payload.summary)
@@ -200,13 +234,19 @@ final class ClaudeActivityMonitor: ObservableObject {
             if payload.toolName == "AskUserQuestion" {
                 activePopup = nil
                 activity = .coding
-                statusCaption = nil
+                setStatus(action: L("Coding"),
+                          detail: nil,
+                          symbol: "chevron.left.forwardslash.chevron.right",
+                          accent: .claude)
             }
 
         case "PermissionRequest":
             activity = .asking
             let message = payload.summary ?? L("Claude needs your permission to continue.")
-            statusCaption = L("Needs permission")
+            setStatus(action: L("Needs permission"),
+                      detail: message,
+                      symbol: "lock.shield.fill",
+                      accent: .amber)
             activePopup = MascotPopup(
                 id: UUID(),
                 kind: .permission,
@@ -219,7 +259,10 @@ final class ClaudeActivityMonitor: ObservableObject {
             let message = payload.summary ?? L("Claude is waiting for your input.")
             if message == "idle_prompt" || message == "permission_prompt" || message == "elicitation_dialog" {
                 activity = .asking
-                statusCaption = L("Waiting for you")
+                setStatus(action: L("Waiting for you"),
+                          detail: nil,
+                          symbol: "questionmark.bubble.fill",
+                          accent: .amber)
                 activePopup = MascotPopup(
                     id: UUID(),
                     kind: message == "permission_prompt" ? .permission : .question,
@@ -231,7 +274,10 @@ final class ClaudeActivityMonitor: ObservableObject {
                 )
             } else {
                 activity = .asking
-                statusCaption = L("Waiting for you")
+                setStatus(action: L("Waiting for you"),
+                          detail: message,
+                          symbol: "questionmark.bubble.fill",
+                          accent: .amber)
                 activePopup = MascotPopup(
                     id: UUID(),
                     kind: .question,
@@ -251,13 +297,17 @@ final class ClaudeActivityMonitor: ObservableObject {
             activePopup = nil
             subagents.removeAll()
             activity = .celebrating
-            statusCaption = L("Done!")
+            setStatus(action: L("Done!"),
+                      detail: L("Ready for next task"),
+                      symbol: "checkmark.circle.fill",
+                      accent: .mint,
+                      showTimer: false)
             scheduleReturnToWalk(after: 3.5)
 
         case "SessionEnd":
             activePopup = nil
             subagents.removeAll()
-            statusCaption = nil
+            clearStatus()
             activity = .walking
 
         default:
@@ -269,7 +319,10 @@ final class ClaudeActivityMonitor: ObservableObject {
         let tool = toolName ?? ""
         if tool == "AskUserQuestion" {
             activity = .asking
-            statusCaption = L("Has a question")
+            setStatus(action: L("Has a question"),
+                      detail: summary,
+                      symbol: "questionmark.bubble.fill",
+                      accent: .amber)
             activePopup = MascotPopup(
                 id: UUID(),
                 kind: .question,
@@ -282,22 +335,54 @@ final class ClaudeActivityMonitor: ObservableObject {
 
         if tool == "Agent" || tool == "Task" {
             activity = .delegating
-            statusCaption = L("Delegating task…")
+            setStatus(action: L("Delegating"),
+                      detail: summary ?? L("Delegating task…"),
+                      symbol: "wand.and.stars",
+                      accent: .mint)
             return
         }
 
-        if ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "LS"].contains(tool) {
+        if tool == "Bash" {
+            activity = .coding
+            setStatus(action: L("Running"),
+                      detail: summary,
+                      symbol: "terminal.fill",
+                      accent: .claude)
+            return
+        }
+
+        if ["Edit", "Write", "NotebookEdit"].contains(tool) {
+            activity = .coding
+            setStatus(action: L("Editing"),
+                      detail: summary,
+                      symbol: "chevron.left.forwardslash.chevron.right",
+                      accent: .claude)
+            return
+        }
+
+        if ["Read", "LS"].contains(tool) {
             activity = .reading
-            statusCaption = summary ?? L("Reading…")
+            setStatus(action: L("Reading"),
+                      detail: summary,
+                      symbol: "doc.text",
+                      accent: .sky)
+            return
+        }
+
+        if ["Grep", "Glob", "WebSearch", "WebFetch"].contains(tool) {
+            activity = .reading
+            setStatus(action: L("Searching"),
+                      detail: summary,
+                      symbol: "magnifyingglass",
+                      accent: .sky)
             return
         }
 
         activity = .coding
-        if let summary, !summary.isEmpty {
-            statusCaption = summary
-        } else {
-            statusCaption = L("Coding…")
-        }
+        setStatus(action: tool.isEmpty ? L("Coding") : tool,
+                  detail: summary,
+                  symbol: "wrench.and.screwdriver.fill",
+                  accent: .claude)
     }
 
     private func spawnSubagent(id: String?, type: String?) {
@@ -314,11 +399,21 @@ final class ClaudeActivityMonitor: ObservableObject {
         }
 
         activity = .delegating
-        statusCaption = L("Spawning %@…", type ?? L("agent"))
+        setStatus(action: L("Delegating"),
+                  detail: L("Spawning %@…", type ?? L("agent")),
+                  symbol: "wand.and.stars",
+                  accent: .mint)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.activity == .delegating else { return }
             self.activity = .coding
-            self.statusCaption = self.subagents.isEmpty ? nil : L("%d active agents", self.subagents.count)
+            if self.subagents.isEmpty {
+                self.clearStatus()
+            } else {
+                self.setStatus(action: L("Coding"),
+                               detail: L("%d active agents", self.subagents.count),
+                               symbol: "cpu",
+                               accent: .mint)
+            }
         }
         transientWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
@@ -333,14 +428,21 @@ final class ClaudeActivityMonitor: ObservableObject {
         if subagents.isEmpty && activity == .delegating {
             activity = .coding
         }
-        statusCaption = subagents.isEmpty ? nil : L("%d active agents", subagents.count)
+        if subagents.isEmpty {
+            clearStatus()
+        } else {
+            setStatus(action: L("Coding"),
+                      detail: L("%d active agents", subagents.count),
+                      symbol: "cpu",
+                      accent: .mint)
+        }
     }
 
     private func scheduleReturnToWalk(after delay: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.activity == .celebrating else { return }
             self.activity = .walking
-            self.statusCaption = nil
+            self.clearStatus()
         }
         transientWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -355,11 +457,35 @@ final class ClaudeActivityMonitor: ObservableObject {
         case .coding, .reading, .thinking, .delegating:
             if subagents.isEmpty {
                 activity = .walking
-                statusCaption = nil
+                clearStatus()
             }
-        case .idle, .walking, .asking, .parachuting, .celebrating:
+        case .idle, .walking, .asking, .parachuting, .celebrating, .hanging, .sitting, .angry:
             break
         }
+    }
+
+    func setStatus(action: String,
+                   detail: String?,
+                   symbol: String,
+                   accent: MascotStatusInfo.AccentKind,
+                   showTimer: Bool = true) {
+        let started = (statusInfo?.action == action && statusInfo?.detail == detail)
+            ? (statusInfo?.startedAt ?? Date())
+            : Date()
+        statusCaption = detail ?? action
+        statusInfo = MascotStatusInfo(
+            action: action,
+            detail: detail,
+            symbol: symbol,
+            accentKind: accent,
+            startedAt: started,
+            showTimer: showTimer
+        )
+    }
+
+    func clearStatus() {
+        statusCaption = nil
+        statusInfo = nil
     }
 
     // MARK: Ações de interface e demonstrações
@@ -368,7 +494,7 @@ final class ClaudeActivityMonitor: ObservableObject {
         activePopup = nil
         if activity == .asking {
             activity = .walking
-            statusCaption = nil
+            clearStatus()
         }
     }
 
@@ -404,13 +530,19 @@ final class ClaudeActivityMonitor: ObservableObject {
         lastEventDate = Date()
         activePopup = nil
         activity = .coding
-        statusCaption = "NotchOverlay.swift"
+        setStatus(action: L("Editing"),
+                  detail: "NotchOverlay.swift",
+                  symbol: "chevron.left.forwardslash.chevron.right",
+                  accent: .claude)
     }
 
     func demoQuestion() {
         lastEventDate = Date()
         activity = .asking
-        statusCaption = L("Has a question")
+        setStatus(action: L("Has a question"),
+                  detail: nil,
+                  symbol: "questionmark.bubble.fill",
+                  accent: .amber)
         activePopup = MascotPopup(
             id: UUID(),
             kind: .question,
@@ -437,14 +569,18 @@ final class ClaudeActivityMonitor: ObservableObject {
         lastEventDate = Date()
         activePopup = nil
         activity = .celebrating
-        statusCaption = L("Done!")
+        setStatus(action: L("Done!"),
+                  detail: L("Ready for next task"),
+                  symbol: "checkmark.circle.fill",
+                  accent: .mint,
+                  showTimer: false)
         scheduleReturnToWalk(after: 4.0)
     }
 
     func demoIdle() {
         activePopup = nil
         subagents.removeAll()
-        statusCaption = nil
+        clearStatus()
         activity = .walking
     }
 }

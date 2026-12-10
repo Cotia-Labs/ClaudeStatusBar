@@ -312,6 +312,9 @@ enum MascotActivity: Equatable, Sendable {
     case delegating
     case parachuting
     case celebrating
+    case hanging
+    case sitting
+    case angry
 }
 
 /// Visual dos mini-robôs subagentes (inspirados nas referências pixel art CRT).
@@ -361,8 +364,12 @@ struct PixelMascotSprite: View {
             let bx = Self.bodyLeft
             let by = Self.bodyTop
 
-            // Sombra suave no chão (escondida no paraquedas e no barco viking que tem ondas)
-            if activity != .parachuting && appearance.extra != .vikingBoat {
+            // Sombra suave no chão (escondida no paraquedas, pendurado, sentado e no barco viking que tem ondas)
+            let hideFloorShadow = activity == .parachuting
+                || activity == .hanging
+                || activity == .sitting
+                || appearance.extra == .vikingBoat
+            if !hideFloorShadow {
                 let shadowScale: CGFloat = yBob < -1.0 ? 0.82 : 1.0
                 let baseW: CGFloat = appearance.extra == .raceCar ? 24.0 : 15.0
                 let shadowW = baseW * p * shadowScale
@@ -392,18 +399,21 @@ struct PixelMascotSprite: View {
 
             let mainBody = appearance.bodyColor.color
             let shade = appearance.bodyColor.shadow
-            let isInVehicle = (appearance.extra == .raceCar || appearance.extra == .vikingBoat)
-                && activity != .parachuting
+            let hidesVehicle = activity == .parachuting
+                || activity == .hanging
+                || activity == .sitting
+                || activity == .angry
+            let isInVehicle = (appearance.extra == .raceCar || appearance.extra == .vikingBoat) && !hidesVehicle
 
             if activity == .parachuting {
                 drawParachute(bx: bx, by: by, px: px)
             }
 
             // Extras atrás do corpo (capa, mochila, vela do barco viking)
-            drawBackgroundExtra(tick: tick, bx: bx, by: by, px: px)
+            drawBackgroundExtra(tick: tick, bx: bx, by: by, hidesVehicle: hidesVehicle, px: px)
 
             // Corpo principal em dois tons
-            let bodyElevation = appearance.extra == .skateboard && activity != .parachuting ? -2 : 0
+            let bodyElevation = appearance.extra == .skateboard && !hidesVehicle ? -2 : 0
             let effectiveBy = by + bodyElevation
 
             px(bx, effectiveBy, 12, 8, mainBody)
@@ -451,6 +461,12 @@ struct PixelMascotSprite: View {
             return (tick % 6 < 3) ? -0.7 : 0
         case .parachuting:
             return CGFloat(sin(Double(tick) * 0.35) * 0.6)
+        case .hanging:
+            return CGFloat(sin(Double(tick) * 0.42) * 0.35)
+        case .sitting:
+            return (phase % 8 < 4) ? 0 : -0.35
+        case .angry:
+            return (tick % 2 == 0) ? -1.2 : 0.2
         case .celebrating:
             return (tick % 4 < 2) ? -1.1 : 0
         case .thinking:
@@ -492,6 +508,14 @@ struct PixelMascotSprite: View {
         case .parachuting:
             px(bx - 2, by + 1, 2, 2, armColor, true)
             px(bx + 12, by + 1, 2, 2, armColor, true)
+        case .hanging:
+            // Braços erguidos segurando a borda superior da tela (mãos fixas enquanto o corpo balança)
+            px(bx - 2, by + 1, 2, 2, armColor, true)
+            px(bx - 2, by - 3, 2, 4, armColor, false)
+            px(bx - 2, by - 4, 3, 1, armShade, false)
+            px(bx + 12, by + 1, 2, 2, armColor, true)
+            px(bx + 12, by - 3, 2, 4, armColor, false)
+            px(bx + 11, by - 4, 3, 1, armShade, false)
         case .delegating:
             px(bx - 2, by + 4, 2, 2, armColor, true)
             px(bx + 12, by + 2, 2, 2, armColor, true)
@@ -505,6 +529,15 @@ struct PixelMascotSprite: View {
             let swing = tick % 4
             px(bx - 2, by + (swing < 2 ? 3 : 4), 2, 2, armColor, true)
             px(bx + 12, by + (swing < 2 ? 4 : 3), 2, 2, armColor, true)
+        case .sitting:
+            // Braços apoiados na borda do status
+            px(bx - 2, by + 5, 2, 2, armColor, true)
+            px(bx + 12, by + 5, 2, 2, armColor, true)
+        case .angry:
+            // Punhos cerrados sacudindo com raiva
+            let shake = tick % 2
+            px(bx - 2, by + 1 + shake, 2, 2, armColor, true)
+            px(bx + 12, by + 2 - shake, 2, 2, armColor, true)
         default:
             if appearance.extra == .heart || appearance.extra == .lasso {
                 px(bx - 2, by + 4, 2, 2, armColor, true)
@@ -538,6 +571,30 @@ struct PixelMascotSprite: View {
             for (index, col) in legPositions.enumerated() {
                 px(col + (index % 2 == 0 ? sway : -sway), by + 8, 1, 2, index == 0 ? shade : main, true)
             }
+        } else if activity == .hanging {
+            let swingTable = [-1, 0, 1, 0]
+            for (index, col) in legPositions.enumerated() {
+                let offset = swingTable[(tick + index) % 4]
+                let stretch = (tick + index) % 4 == 1 ? 3 : 2
+                px(col + offset, by + 8, 1, stretch, index == 0 ? shade : main, true)
+            }
+        } else if activity == .sitting {
+            // Pernas penduradas na ponta do status balançando devagar fora de fase
+            let swing = [0, 1, 0, -1]
+            let sittingCols = [bx + 2, bx + 4, bx + 7, bx + 9]
+            for (index, col) in sittingCols.enumerated() {
+                let step = (tick / 2 + index)
+                let dx = swing[step % 4]
+                let len = step % 2 == 0 ? 3 : 2
+                px(col + dx, by + 8, 1, len, index == 0 ? shade : main, true)
+            }
+        } else if activity == .angry {
+            // Sapateado furioso no chão
+            let stomp = tick % 2
+            for (index, col) in legPositions.enumerated() {
+                let h = (index % 2 == stomp) ? 1 : 2
+                px(col, by + 8, 1, h, index == 0 ? shade : main, true)
+            }
         } else {
             for (index, col) in legPositions.enumerated() {
                 px(col, by + 8, 1, 2, index == 0 ? shade : main, true)
@@ -558,10 +615,36 @@ struct PixelMascotSprite: View {
             ? Color(red: 56 / 255, green: 217 / 255, blue: 248 / 255)
             : Color.black.opacity(0.90)
 
-        let isBlinking = (activity == .idle || activity == .walking) && (phase == 6 || phase == 21 || phase == 23)
+        let isBlinking = (activity == .idle || activity == .walking || activity == .hanging || activity == .sitting)
+            && (phase == 6 || phase == 21 || phase == 23 || (activity == .hanging && (phase == 5 || phase == 14)))
         if isBlinking {
             px(bx + 2, by + 3, 2, 1, eye, true)
             px(bx + 8, by + 3, 2, 1, eye, true)
+            return
+        }
+
+        if activity == .angry {
+            // Sobrancelhas franzidas em V + olhar bravo + bochechas vermelhas
+            px(bx + 1, by + 1, 2, 1, eye, true)
+            px(bx + 3, by + 2, 1, 1, eye, true)
+            px(bx + 9, by + 1, 2, 1, eye, true)
+            px(bx + 8, by + 2, 1, 1, eye, true)
+            px(bx + 2, by + 3, 2, 1, eye, true)
+            px(bx + 8, by + 3, 2, 1, eye, true)
+            let flush = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255).opacity(0.8)
+            px(bx + 1, by + 5, 2, 1, flush, true)
+            px(bx + 9, by + 5, 2, 1, flush, true)
+            return
+        }
+
+        if activity == .sitting && phase >= 10 && phase <= 15 && appearance.eyewear == .none {
+            // Expressão relaxada aproveitando a vista no status
+            px(bx + 2, by + 3, 1, 1, eye, true)
+            px(bx + 3, by + 2, 1, 1, eye, true)
+            px(bx + 4, by + 3, 1, 1, eye, true)
+            px(bx + 8, by + 3, 1, 1, eye, true)
+            px(bx + 9, by + 2, 1, 1, eye, true)
+            px(bx + 10, by + 3, 1, 1, eye, true)
             return
         }
 
@@ -591,12 +674,13 @@ struct PixelMascotSprite: View {
             return
         }
 
-        px(bx + 2, by + 2, 1, 2, eye, true)
+        let gazeShift = (activity == .hanging && phase >= 9 && phase <= 13 && appearance.eyewear == .none) ? 1 : 0
+        px(bx + 2 + gazeShift, by + 2, 1, 2, eye, true)
         if activity == .delegating {
             px(bx + 8, by + 3, 2, 1, eye, true)
             px(bx + 9, by + 2, 1, 1, eye, true)
         } else {
-            px(bx + 9, by + 2, 1, 2, eye, true)
+            px(bx + 9 + gazeShift, by + 2, 1, 2, eye, true)
         }
     }
 
@@ -830,6 +914,7 @@ struct PixelMascotSprite: View {
         tick: Int,
         bx: Int,
         by: Int,
+        hidesVehicle: Bool,
         px: (_ col: Int, _ row: Int, _ w: Int, _ h: Int, _ color: Color, _ bob: Bool) -> Void
     ) {
         let accent = appearance.hatColor.color
@@ -845,6 +930,7 @@ struct PixelMascotSprite: View {
             px(bx - 4, by + 5, 4, 2, accentShade, true)
             px(bx - 3, by + 1, 2, 1, accentShade, true)
         case .vikingBoat:
+            guard !hidesVehicle else { break }
             // Referência Sticker #7: mastro e vela listrada rosa/branco atrás do mascote
             let mast = Color(red: 112 / 255, green: 72 / 255, blue: 32 / 255)
             let pinkSail = Color(red: 196 / 255, green: 108 / 255, blue: 158 / 255)
@@ -871,6 +957,8 @@ struct PixelMascotSprite: View {
         let accent = appearance.hatColor.color
         let accentShade = appearance.hatColor.shade
 
+        let hidesProps = activity == .parachuting || activity == .hanging || activity == .sitting || activity == .angry
+
         switch appearance.extra {
         case .none, .cape, .backpack:
             break
@@ -885,6 +973,7 @@ struct PixelMascotSprite: View {
             px(bx + 8, by + 6, 2, 1, coatShade, true)
 
         case .skateboard:
+            guard !hidesProps else { break }
             // Referência Sticker #2: skate com deck roxo/escuro + rodinhas amarelas
             let deck = Color(red: 46 / 255, green: 34 / 255, blue: 62 / 255)
             let stripe = Color.white.opacity(0.9)
@@ -897,6 +986,7 @@ struct PixelMascotSprite: View {
             px(bx + 9, by + 11, 2, 2, spin ? wheelRim : wheel, true)
 
         case .raceCar:
+            guard !hidesProps else { break }
             // Referência Sticker #8: Fórmula 1 branco/preto envolvendo o mascote
             let carWhite = Color(red: 242 / 255, green: 244 / 255, blue: 248 / 255)
             let carBlack = Color(red: 24 / 255, green: 27 / 255, blue: 34 / 255)
@@ -919,6 +1009,7 @@ struct PixelMascotSprite: View {
             }
 
         case .vikingBoat:
+            guard !hidesProps else { break }
             // Referência Sticker #7: casco de madeira + ondas azuis embaixo
             let wood = Color(red: 138 / 255, green: 92 / 255, blue: 38 / 255)
             let darkWood = Color(red: 86 / 255, green: 54 / 255, blue: 22 / 255)
@@ -956,7 +1047,7 @@ struct PixelMascotSprite: View {
 
         case .heart:
             // Referência Sticker #4: coração vermelho pixel art flutuando acima da mão
-            guard activity != .coding && activity != .parachuting else { break }
+            guard activity != .coding && !hidesProps else { break }
             let red = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
             let pulse = (tick % 6 < 3) ? 0 : -1
             let hx = bx + 13
@@ -969,7 +1060,7 @@ struct PixelMascotSprite: View {
 
         case .soccerBall:
             // Referência Sticker #5: bola de futebol preta e branca quicando na frente
-            guard activity != .parachuting else { break }
+            guard !hidesProps else { break }
             let bounce = (tick % 4 == 1) ? -1 : 0
             let sx = bx + 15
             let sy = by + 6 + bounce
@@ -982,7 +1073,7 @@ struct PixelMascotSprite: View {
 
         case .sparkler:
             // Referência Sticker #3: vareta com faíscas brilhando
-            guard activity != .coding && activity != .celebrating && activity != .parachuting else { break }
+            guard activity != .coding && activity != .celebrating && !hidesProps else { break }
             let stick = Color(red: 36 / 255, green: 38 / 255, blue: 44 / 255)
             let sparkA = Color.white.opacity(0.95)
             let sparkB = Color(red: 250 / 255, green: 204 / 255, blue: 21 / 255)
@@ -996,7 +1087,7 @@ struct PixelMascotSprite: View {
 
         case .lasso:
             // Referência Sticker #6: laço dourado girando acima da mão
-            guard activity != .coding && activity != .parachuting else { break }
+            guard activity != .coding && !hidesProps else { break }
             let rope = Color(red: 217 / 255, green: 162 / 255, blue: 72 / 255)
             let sway = (tick % 4 < 2) ? 0 : 1
             px(bx + 14, by - 1, 1, 3, rope, true)
@@ -1136,7 +1227,27 @@ struct PixelMascotSprite: View {
             px(rx + 1, ry + 10 + flicker, 1, 1, flameB, false)
             px(rx + 3, ry + 11 - flicker, 1, 1, flameB, false)
 
-        case .idle, .walking, .parachuting:
+        case .angry:
+            // Símbolo de veia saltada (💢) pulsando + vaporzinho de raiva em cima da cabeça
+            let red = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
+            let pop = tick % 4 < 2 ? 0 : -1
+            let ax = bx + 13
+            let ay = by - 3 + pop
+            px(ax, ay, 2, 1, red, false)
+            px(ax + 3, ay, 2, 1, red, false)
+            px(ax + 1, ay + 1, 1, 1, red, false)
+            px(ax + 3, ay + 1, 1, 1, red, false)
+            px(ax, ay + 3, 2, 1, red, false)
+            px(ax + 3, ay + 3, 2, 1, red, false)
+            px(ax + 1, ay + 2, 1, 1, red, false)
+            px(ax + 3, ay + 2, 1, 1, red, false)
+
+            let steam = Color.white.opacity(tick % 4 < 2 ? 0.72 : 0.42)
+            let drift = tick % 3
+            px(bx + 2, by - 3 - drift, 2, 1, steam, false)
+            px(bx + 8, by - 4 - ((drift + 1) % 3), 2, 1, steam, false)
+
+        case .idle, .walking, .parachuting, .hanging, .sitting:
             break
         }
     }

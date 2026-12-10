@@ -14,6 +14,8 @@ extension Color {
     static let antigravityMint = Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)
     /// Âmbar quente da memória RAM do Mac (#F5B73B).
     static let memoryAmber = Color(red: 245 / 255, green: 183 / 255, blue: 59 / 255)
+    /// Azul celeste para CPU e telemetria de processamento (#38BDF8).
+    static let cpuSky = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
 
     /// Superfície escura fosca dos cards e do popover.
     static let obsidianSurface = Color(red: 11 / 255, green: 12 / 255, blue: 14 / 255)
@@ -343,5 +345,56 @@ struct TactileProgressBar: View {
             }
         }
         .frame(height: height)
+    }
+}
+
+/// Sparkline minimalista em SVG/Canvas com preenchimento translúcido para histórico de CPU.
+struct MiniSparkline: View {
+    let values: [Double]
+    var color: Color = .cpuSky
+    var height: CGFloat = 24
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            guard values.count >= 2, w > 4, h > 4 else { return }
+
+            let step = w / CGFloat(max(values.count - 1, 1))
+            var line = Path()
+            var area = Path()
+
+            for (index, raw) in values.enumerated() {
+                let x = CGFloat(index) * step
+                let clamped = min(1, max(0, raw))
+                let y = h - 2 - CGFloat(clamped) * (h - 5)
+                if index == 0 {
+                    line.move(to: CGPoint(x: x, y: y))
+                    area.move(to: CGPoint(x: x, y: h))
+                    area.addLine(to: CGPoint(x: x, y: y))
+                } else {
+                    line.addLine(to: CGPoint(x: x, y: y))
+                    area.addLine(to: CGPoint(x: x, y: y))
+                }
+            }
+            area.addLine(to: CGPoint(x: w, y: h))
+            area.closeSubpath()
+
+            context.fill(
+                area,
+                with: .linearGradient(
+                    Gradient(colors: [color.opacity(0.32), color.opacity(0.02)]),
+                    startPoint: CGPoint(x: 0, y: 0),
+                    endPoint: CGPoint(x: 0, y: h)
+                )
+            )
+            context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+        }
+        .frame(height: height)
+        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.5)
+        )
     }
 }

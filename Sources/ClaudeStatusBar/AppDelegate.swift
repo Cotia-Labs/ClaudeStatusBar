@@ -11,10 +11,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = UsageStore()
     private let memory = MemoryMonitor()
     private let activityMonitor = ClaudeActivityMonitor()
+    private let reminderStore = MascotReminderStore()
     private var notch: NotchOverlay!
     private var sideDock: SideDockOverlay!
     private var desktopPet: DesktopPetOverlay!
     private var customizer: MascotCustomizerController!
+    private var remindersController: MascotRemindersController!
     private var lastPopoverClose = Date.distantPast
     private var cancellables: Set<AnyCancellable> = []
 
@@ -62,14 +64,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         sideDock = SideDockOverlay(store: store,
                                    memory: memory,
-                                   onClick: { [weak self] view in self?.togglePopover(anchoredTo: view, preferredEdge: .minX) },
+                                   onClick: { [weak self] view in
+                                       let edge = self?.sideDock.currentEdge.preferredPopoverEdge ?? .minX
+                                       self?.togglePopover(anchoredTo: view, preferredEdge: edge)
+                                   },
                                    onMenu: { [weak self] view in self?.showMenu(anchoredTo: view) })
         sideDock.onVisibilityChange = { [weak self] _ in self?.syncStatusItemVisibility() }
+        sideDock.onAnchorMoved = { [weak self] anchor in self?.desktopPet.handleDockAnchorChanged(anchor) }
         sideDock.canExpand = { [weak self] in self?.popover.isShown != true }
+
+        reminderStore.onSendSystemNotification = { [weak self] title, body in
+            self?.store.sendNotification(title: title, body: body)
+        }
+        reminderStore.onReminderCompleted = { [weak self] in
+            self?.desktopPet.playCelebrationBurst()
+        }
+        remindersController = MascotRemindersController(store: reminderStore)
 
         desktopPet = DesktopPetOverlay(
             monitor: activityMonitor,
+            reminders: reminderStore,
+            dockAnchorProvider: { [weak self] in self?.sideDock.currentAnchor },
             onOpenCustomizer: { [weak self] in self?.openMascotCustomizer() },
+            onOpenReminders: { [weak self] in self?.openMascotReminders() },
             onToggleHooks: { [weak self] in _ = self?.toggleClaudeHooksAction() },
             onHidePet: { [weak self] in self?.setDesktopPetVisible(false) }
         )
@@ -78,6 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             monitor: activityMonitor,
             onAppearanceChange: { [weak self] in self?.desktopPet.refreshAppearance() },
             onParachuteTest: { [weak self] in self?.desktopPet.triggerParachuteDrop() },
+            onHangTest: { [weak self] in self?.desktopPet.hangAtTop(countdownNow: true) },
+            onSitTest: { [weak self] in self?.desktopPet.sitOnDock(animated: true) },
+            onAngryTest: { [weak self] in self?.desktopPet.triggerAngryReaction() },
+            onStayStillChange: { [weak self] in self?.desktopPet.syncStayStillPreference() },
+            onHangDurationChange: { [weak self] duration in self?.desktopPet.updateHangDuration(duration) },
+            onOpenReminders: { [weak self] in self?.openMascotReminders() },
             onToggleHooks: { [weak self] in self?.toggleClaudeHooksAction() ?? ClaudeHooksInstaller.isInstalled }
         )
 
@@ -200,6 +223,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                              title: \.title,
                              action: #selector(setDisplayMode(_:))))
 
+        let screens = NSScreen.screens
+        if Preferences.displayMode == .sideDock {
+            menu.addItem(submenu(L("Dock position"),
+                                 options: SideDockEdge.allCases,
+                                 current: sideDock.currentEdge,
+                                 title: \.title,
+                                 action: #selector(setSideDockEdge(_:))))
+
+            if screens.count > 1 {
+                let nextItem = NSMenuItem(title: L("Move status to next screen"),
+                                          action: #selector(moveSideDockToNextScreen),
+                                          keyEquivalent: "")
+                nextItem.target = self
+                menu.addItem(nextItem)
+
+                let currentScreen = sideDock.currentScreen ?? screens[0]
+                menu.addItem(submenu(L("Status screen"),
+                                     options: screens,
+                                     current: currentScreen,
+                                     title: \.localizedName,
+                                     action: #selector(setSideDockScreen(_:))))
+            }
+        }
+
         menu.addItem(submenu(L("Menu bar"),
                              options: MenuBarStyle.allCases,
                              current: Preferences.menuBarStyle,
@@ -227,6 +274,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                         keyEquivalent: "")
         customizerItem.target = self
         menu.addItem(customizerItem)
+
+        let pendingReminders = reminderStore.pendingCount
+        let remindersTitle = pendingReminders > 0
+            ? L("Mascot reminders (%d)…", pendingReminders)
+            : L("Mascot reminders…")
+        let remindersItem = NSMenuItem(title: remindersTitle,
+                                       action: #selector(openMascotReminders),
+                                       keyEquivalent: "")
+        remindersItem.target = self
+        menu.addItem(remindersItem)
 
         let hooksTitle = ClaudeHooksInstaller.isInstalled
             ? L("Disconnect Claude Code hooks")
@@ -365,6 +422,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         applyOverlays()
     }
 
+    @objc private func setSideDockEdge(_ sender: NSMenuItem) {
+        guard let edge = sender.representedObject as? SideDockEdge else { return }
+        sideDock.moveToEdge(edge)
+    }
+
+    @objc private func moveSideDockToNextScreen() {
+        sideDock.moveToNextScreen()
+    }
+
+    @objc private func setSideDockScreen(_ sender: NSMenuItem) {
+        guard let screen = sender.representedObject as? NSScreen else { return }
+        sideDock.moveToScreen(screen)
+    }
+
     @objc private func toggleNotchMemory() {
         Preferences.showMemoryInNotch.toggle()
         syncMemoryMonitor()
@@ -388,6 +459,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func openMascotCustomizer() {
         customizer.show()
+    }
+
+    @objc private func openMascotReminders() {
+        remindersController.show()
     }
 
     @objc private func toggleClaudeHooks() {

@@ -5,6 +5,44 @@ versionamento conforme [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [1.7.0] — 2026-12-10
+
+### Adicionado
+
+- **Dock em 4 bordas & multi-monitor (`Borda da tela`).** O dock de status
+  (`SideDockOverlay`) agora pode ficar na lateral direita, lateral esquerda,
+  **topo central** ou **base inferior** de qualquer monitor conectado. Arraste
+  para qualquer borda ou monitor (com encaixe magnético no centro horizontal e
+  pílula de destino) ou use **Posição do dock**, **Mover status para próxima
+  tela** e **Tela do status** no menu.
+- **Telemetria completa do MacBook.** Novo anel dedicado de **CPU** no dock e
+  card **Métricas do Mac** no painel com CPU % (Usuário/Sistema, núcleos, Load
+  average e gráfico sparkline ao vivo), RAM + Swap + Pressão de memória, Disco
+  (usado/livre), Bateria (nível, carregamento e tempo restante via `IOKit.ps`),
+  Estado térmico e Uptime — também refletidos no rodapé do notch.
+- **Mascote multi-monitor, bolha de atividade, modo quieto e pendurar no topo.**
+  - Balão rico ao vivo com ícone, indicador pulsante, cronômetro e detalhe;
+  - Arraste o mascote entre monitores com pílula de destino e pouso de paraquedas;
+  - Opção **Ficar quieto** no menu e no Estúdio do Mascote;
+  - Arraste ou fixe no topo (**Grudar no topo**): ele segura com os braços
+    levantados piscando os olhos e balançando as patinhas, com timer
+    parametrizado (padrão 10 min) que exibe contagem regressiva de 5s e salta
+    de paraquedas.
+- **Lembretes de atividade parametrizados & hover.** Nova janela obsidian
+  **Lembretes do mascote** com tempo de checagem configurável (padrão 30 min),
+  soneca configurável, notificação opcional do macOS, pergunta automática do
+  mascote (*"Já terminou?"*) com comemoração ao concluir e card de hover ao
+  passar o mouse sobre o mascote listando tarefas em aberto.
+- **Interação física do mascote com o dock de status.** Ao caminhar até o dock
+  na base ou na lateral, o mascote pula e senta na ponta por 2 minutos
+  balançando as perninhas; se o dock for movido/ocultado ou se você derrubá-lo,
+  ele cai no chão e fica bravo (`💢`, fumacinha e balão rabugento).
+
+### Corrigido
+
+- Removido o flash rápido de foguete ao dar clique simples no mascote.
+- Corrigida linha duplicada em `Resources/pt-BR.lproj/Localizable.strings`.
+
 ## [1.6.0] — 2026-12-10
 
 ### Adicionado

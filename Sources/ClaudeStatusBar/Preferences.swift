@@ -37,6 +37,34 @@ enum DisplayMode: String, CaseIterable {
     }
 }
 
+/// Qual borda da tela exibe o dock flutuante.
+enum SideDockEdge: String, CaseIterable {
+    case right
+    case left
+    case top
+    case bottom
+
+    var isHorizontal: Bool { self == .top || self == .bottom }
+
+    var title: String {
+        switch self {
+        case .right: return L("Right edge")
+        case .left: return L("Left edge")
+        case .top: return L("Top center")
+        case .bottom: return L("Bottom edge")
+        }
+    }
+
+    var preferredPopoverEdge: NSRectEdge {
+        switch self {
+        case .right: return .minX
+        case .left: return .maxX
+        case .top: return .minY
+        case .bottom: return .maxY
+        }
+    }
+}
+
 /// User-tunable settings, persisted in UserDefaults.
 enum Preferences {
     private static let refreshKey = "refreshInterval"
@@ -49,9 +77,19 @@ enum Preferences {
     private static let notchKey = "showInNotch"
     private static let displayModeKey = "displayMode"
     private static let sideDockYKey = "sideDockYFraction"
+    private static let sideDockXKey = "sideDockXFraction"
+    private static let sideDockEdgeKey = "sideDockEdge"
+    private static let sideDockScreenKey = "sideDockScreenName"
     private static let notchMemoryKey = "showMemoryInNotch"
     private static let antigravityKey = "showAntigravity"
     private static let desktopPetKey = "showDesktopPet"
+    private static let desktopPetStayStillKey = "desktopPetStayStill"
+    private static let desktopPetHangDurationKey = "desktopPetHangDuration"
+    private static let desktopPetScreenKey = "desktopPetScreenName"
+    private static let reminderDefaultMinutesKey = "mascotReminderDefaultMinutes"
+    private static let reminderSnoozeMinutesKey = "mascotReminderSnoozeMinutes"
+    private static let reminderNotifySystemKey = "mascotReminderNotifySystem"
+    private static let mascotRemindersKey = "mascotRemindersData"
     private static let mascotBodyColorKey = "mascotBodyColor"
     private static let mascotHatKey = "mascotHat"
     private static let mascotHatColorKey = "mascotHatColor"
@@ -64,6 +102,13 @@ enum Preferences {
     /// 0 disables the quiet mode; otherwise the gauge shrinks to a dim dot
     /// while the session sits below this percentage.
     static let discreetChoices: [Int] = [0, 25, 50, 75]
+
+    /// Opções de tempo pendurado no topo antes do salto de paraquedas (0 = infinito).
+    static let hangDurationChoices: [TimeInterval] = [15, 60, 300, 600, 900, 1800, 0]
+
+    /// Opções padrão (em minutos) para checagem e soneca dos lembretes de atividade.
+    static let reminderDefaultChoices: [Int] = [1, 5, 15, 30, 45, 60, 120]
+    static let reminderSnoozeChoices: [Int] = [5, 10, 15, 30, 60]
 
     static var refreshInterval: TimeInterval {
         get {
@@ -132,6 +177,27 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: sideDockYKey) }
     }
 
+    /// Posição horizontal salva do dock no topo/base (0 = esquerda, 1 = direita).
+    static var sideDockXFraction: Double? {
+        get { UserDefaults.standard.object(forKey: sideDockXKey) as? Double }
+        set { UserDefaults.standard.set(newValue, forKey: sideDockXKey) }
+    }
+
+    /// Borda em que o dock aparece (`right`, `left`, `top`, `bottom`).
+    static var sideDockEdge: SideDockEdge {
+        get {
+            UserDefaults.standard.string(forKey: sideDockEdgeKey)
+                .flatMap(SideDockEdge.init(rawValue:)) ?? .right
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: sideDockEdgeKey) }
+    }
+
+    /// Nome do monitor escolhido pelo usuário para o dock lateral de consumo.
+    static var sideDockScreenName: String? {
+        get { UserDefaults.standard.string(forKey: sideDockScreenKey) }
+        set { UserDefaults.standard.set(newValue, forKey: sideDockScreenKey) }
+    }
+
     /// Compatibilidade com leitores antigos.
     static var showInNotch: Bool {
         get { displayMode == .notch }
@@ -157,6 +223,60 @@ enum Preferences {
     static var showDesktopPet: Bool {
         get { UserDefaults.standard.object(forKey: desktopPetKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: desktopPetKey) }
+    }
+
+    /// Mantém o mascote parado em repouso em vez de caminhar pela tela.
+    static var desktopPetStayStill: Bool {
+        get { UserDefaults.standard.object(forKey: desktopPetStayStillKey) as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: desktopPetStayStillKey) }
+    }
+
+    /// Segundos que o mascote fica grudado no topo antes da contagem e salto (padrão 10 min; 0 = nunca soltar).
+    static var desktopPetHangDuration: TimeInterval {
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: desktopPetHangDurationKey) as? Double,
+                  stored >= 0 else {
+                return 600
+            }
+            return stored
+        }
+        set { UserDefaults.standard.set(newValue, forKey: desktopPetHangDurationKey) }
+    }
+
+    /// Nome do monitor escolhido pelo usuário ao arrastar/soltar o mascote.
+    static var desktopPetScreenName: String? {
+        get { UserDefaults.standard.string(forKey: desktopPetScreenKey) }
+        set { UserDefaults.standard.set(newValue, forKey: desktopPetScreenKey) }
+    }
+
+    /// Tempo padrão (em minutos) até o mascote perguntar se a tarefa terminou (padrão 30 min).
+    static var reminderDefaultMinutes: Int {
+        get {
+            let stored = UserDefaults.standard.integer(forKey: reminderDefaultMinutesKey)
+            return stored >= 1 ? stored : 30
+        }
+        set { UserDefaults.standard.set(max(1, newValue), forKey: reminderDefaultMinutesKey) }
+    }
+
+    /// Tempo (em minutos) até o mascote perguntar de novo quando o usuário ainda não terminou.
+    static var reminderSnoozeMinutes: Int {
+        get {
+            let stored = UserDefaults.standard.integer(forKey: reminderSnoozeMinutesKey)
+            return stored >= 1 ? stored : 15
+        }
+        set { UserDefaults.standard.set(max(1, newValue), forKey: reminderSnoozeMinutesKey) }
+    }
+
+    /// Envia também uma notificação nativa do macOS quando o lembrete vence.
+    static var reminderNotifySystem: Bool {
+        get { UserDefaults.standard.object(forKey: reminderNotifySystemKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: reminderNotifySystemKey) }
+    }
+
+    /// Lista persistida de lembretes de atividade do mascote.
+    static var mascotRemindersData: Data? {
+        get { UserDefaults.standard.data(forKey: mascotRemindersKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mascotRemindersKey) }
     }
 
     /// Personalização salva do mascote (cor do corpo, chapéu/acessório e óculos).

@@ -8,6 +8,12 @@ final class MascotCustomizerController {
     private let monitor: ClaudeActivityMonitor
     private let onAppearanceChange: () -> Void
     private let onParachuteTest: () -> Void
+    private let onHangTest: () -> Void
+    private let onSitTest: () -> Void
+    private let onAngryTest: () -> Void
+    private let onStayStillChange: () -> Void
+    private let onHangDurationChange: (TimeInterval) -> Void
+    private let onOpenReminders: () -> Void
     private let onToggleHooks: () -> Bool
 
     private var window: NSWindow?
@@ -15,10 +21,22 @@ final class MascotCustomizerController {
     init(monitor: ClaudeActivityMonitor,
          onAppearanceChange: @escaping () -> Void,
          onParachuteTest: @escaping () -> Void,
+         onHangTest: @escaping () -> Void,
+         onSitTest: @escaping () -> Void,
+         onAngryTest: @escaping () -> Void,
+         onStayStillChange: @escaping () -> Void,
+         onHangDurationChange: @escaping (TimeInterval) -> Void,
+         onOpenReminders: @escaping () -> Void,
          onToggleHooks: @escaping () -> Bool) {
         self.monitor = monitor
         self.onAppearanceChange = onAppearanceChange
         self.onParachuteTest = onParachuteTest
+        self.onHangTest = onHangTest
+        self.onSitTest = onSitTest
+        self.onAngryTest = onAngryTest
+        self.onStayStillChange = onStayStillChange
+        self.onHangDurationChange = onHangDurationChange
+        self.onOpenReminders = onOpenReminders
         self.onToggleHooks = onToggleHooks
     }
 
@@ -33,6 +51,12 @@ final class MascotCustomizerController {
             monitor: monitor,
             onAppearanceChange: onAppearanceChange,
             onParachuteTest: onParachuteTest,
+            onHangTest: onHangTest,
+            onSitTest: onSitTest,
+            onAngryTest: onAngryTest,
+            onStayStillChange: onStayStillChange,
+            onHangDurationChange: onHangDurationChange,
+            onOpenReminders: onOpenReminders,
             onToggleHooks: onToggleHooks
         )
         let controller = NSHostingController(rootView: view)
@@ -74,16 +98,27 @@ private struct MascotCustomizerView: View {
     @ObservedObject var monitor: ClaudeActivityMonitor
     var onAppearanceChange: () -> Void
     var onParachuteTest: () -> Void
+    var onHangTest: () -> Void
+    var onSitTest: () -> Void
+    var onAngryTest: () -> Void
+    var onStayStillChange: () -> Void
+    var onHangDurationChange: (TimeInterval) -> Void
+    var onOpenReminders: () -> Void
     var onToggleHooks: () -> Bool
 
     @State private var appearance = Preferences.mascotAppearance
     @State private var previewActivity: MascotActivity = .walking
     @State private var facingLeft = false
     @State private var activeTab: CustomizerTab = .style
+    @State private var stayStill = Preferences.desktopPetStayStill
+    @State private var hangDuration = Preferences.desktopPetHangDuration
     @State private var hooksConnected = ClaudeHooksInstaller.isInstalled
 
     private let previewStates: [(title: String, activity: MascotActivity)] = [
         (L("Walk"), .walking),
+        (L("Sit"), .sitting),
+        (L("Hang"), .hanging),
+        (L("Angry"), .angry),
         (L("Code"), .coding),
         (L("Think"), .thinking),
         (L("Ask"), .asking),
@@ -97,6 +132,7 @@ private struct MascotCustomizerView: View {
             header
             stageCard
             wardrobeCard
+            behaviorCard
             hooksCard
             statusFooter
         }
@@ -139,6 +175,17 @@ private struct MascotCustomizerView: View {
             }
 
             Spacer()
+
+            Button(action: onOpenReminders) {
+                Image(systemName: "bell.badge")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.memoryAmber)
+                    .frame(width: 26, height: 26)
+                    .background(Color.obsidianInset, in: Circle())
+                    .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .help(L("Mascot reminders"))
 
             Button(action: randomizeAppearance) {
                 Image(systemName: "shuffle")
@@ -520,6 +567,76 @@ private struct MascotCustomizerView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: - Comportamento (ficar quieto + tempo pendurado no topo)
+
+    private var behaviorCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: stayStill ? "pause.circle.fill" : "figure.walk")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(stayStill ? .claudeOrange : .white.opacity(0.65))
+                Text(L("Stay still"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.white)
+                Spacer()
+                Button {
+                    stayStill.toggle()
+                    Preferences.desktopPetStayStill = stayStill
+                    onStayStillChange()
+                } label: {
+                    Text(stayStill ? L("On") : L("Off"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(stayStill ? .black : .white.opacity(0.78))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(stayStill ? Color.claudeOrange : Color.white.opacity(0.1), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.to.line")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.6))
+                Text(L("Hang timer"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.82))
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    ForEach(Preferences.hangDurationChoices, id: \.self) { choice in
+                        let selected = abs(hangDuration - choice) < 0.5
+                        Button {
+                            hangDuration = choice
+                            Preferences.desktopPetHangDuration = choice
+                            onHangDurationChange(choice)
+                        } label: {
+                            Text(shortDurationLabel(choice))
+                                .font(.system(size: 9.5, weight: selected ? .semibold : .medium, design: .rounded))
+                                .foregroundColor(selected ? .black : .white.opacity(0.75))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(selected ? Color.claudeOrange : Color.white.opacity(0.08),
+                                            in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
+    }
+
+    private func shortDurationLabel(_ duration: TimeInterval) -> String {
+        if duration <= 0 { return "∞" }
+        if duration < 60 { return "\(Int(duration))s" }
+        return "\(Int(duration / 60))m"
+    }
+
     // MARK: - Hooks & Rodapé (igual ao UsagePanel)
 
     private var hooksCard: some View {
@@ -585,7 +702,10 @@ private struct MascotCustomizerView: View {
             monitor.demoCoding()
         case .thinking:
             monitor.activity = .thinking
-            monitor.statusCaption = L("Thinking…")
+            monitor.setStatus(action: L("Thinking"),
+                              detail: L("Analyzing prompt…"),
+                              symbol: "sparkles",
+                              accent: .amber)
         case .asking:
             monitor.demoQuestion()
         case .delegating:
@@ -594,8 +714,18 @@ private struct MascotCustomizerView: View {
             monitor.demoCelebrate()
         case .parachuting:
             onParachuteTest()
+        case .hanging:
+            onHangTest()
+        case .sitting:
+            onSitTest()
+        case .angry:
+            onAngryTest()
         case .reading:
             monitor.activity = .reading
+            monitor.setStatus(action: L("Reading"),
+                              detail: "DesktopPetOverlay.swift",
+                              symbol: "doc.text",
+                              accent: .sky)
         }
     }
 

@@ -565,56 +565,90 @@ private struct NotchView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Barra tátil em cápsula iluminada na base do card para a memória RAM do Mac.
+    /// Faixa de hardware no rodapé do notch expandido (CPU, RAM e Bateria).
     private func memoryPill(_ snapshot: MemorySnapshot) -> some View {
-        GeometryReader { proxy in
-            let pillHeight: CGFloat = 20
-            let fillWidth = max(28, proxy.size.width * snapshot.fraction)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.07))
-                    .overlay(
-                        Capsule().stroke(Color.obsidianBorder, lineWidth: 0.75)
-                    )
-
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.memoryAmber.opacity(0.75), Color.memoryAmber],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .overlay(
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.30), .clear],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    )
-                    .frame(width: fillWidth, height: pillHeight)
-                    .shadow(color: Color.memoryAmber.opacity(0.35), radius: 6, x: 0, y: 1)
-                    .overlay(alignment: .trailing) {
-                        Image(systemName: "memorychip")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.black.opacity(0.78))
-                            .padding(.trailing, 7)
-                    }
-
-                HStack {
-                    Spacer()
-                    Text(snapshot.summary)
+        HStack(spacing: 8) {
+            if let cpu = memory.cpu {
+                HStack(spacing: 4) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(.cpuSky)
+                    Text("\(cpu.percent)%")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundColor(.white.opacity(0.92))
-                        .shadow(color: .black.opacity(0.7), radius: 2, x: 0, y: 1)
-                        .padding(.trailing, 10)
+                        .foregroundColor(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().stroke(Color.obsidianBorder, lineWidth: 0.75))
+            }
+
+            GeometryReader { proxy in
+                let pillHeight: CGFloat = 20
+                let fillWidth = max(28, proxy.size.width * snapshot.fraction)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.07))
+                        .overlay(
+                            Capsule().stroke(Color.obsidianBorder, lineWidth: 0.75)
+                        )
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.memoryAmber.opacity(0.75), Color.memoryAmber],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .overlay(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.30), .clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        )
+                        .frame(width: fillWidth, height: pillHeight)
+                        .shadow(color: Color.memoryAmber.opacity(0.35), radius: 6, x: 0, y: 1)
+                        .overlay(alignment: .trailing) {
+                            Image(systemName: "memorychip")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.black.opacity(0.78))
+                                .padding(.trailing, 7)
+                        }
+
+                    HStack {
+                        Spacer()
+                        Text(snapshot.summary)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.92))
+                            .shadow(color: .black.opacity(0.7), radius: 2, x: 0, y: 1)
+                            .padding(.trailing, 10)
+                    }
                 }
             }
+            .frame(height: 20)
+            .animation(Preferences.reduceMotion ? nil : .easeOut(duration: 0.45), value: snapshot.fraction)
+
+            if let battery = memory.battery {
+                let batteryColor: Color = battery.isCharging ? .antigravityMint
+                    : (battery.percent <= 20 ? .red : .memoryAmber)
+                HStack(spacing: 4) {
+                    Image(systemName: battery.symbolName)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(batteryColor)
+                    Text("\(battery.percent)%")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().stroke(Color.obsidianBorder, lineWidth: 0.75))
+            }
         }
-        .frame(height: 20)
-        .animation(Preferences.reduceMotion ? nil : .easeOut(duration: 0.45), value: snapshot.fraction)
     }
 }
