@@ -12,6 +12,48 @@ struct MascotReminder: Identifiable, Codable, Equatable {
     var isCompleted: Bool
     var completedAt: Date?
     var checkCount: Int
+    var isRecurring: Bool
+    var completedCount: Int
+
+    init(id: UUID,
+         title: String,
+         createdAt: Date,
+         intervalMinutes: Int,
+         nextCheckAt: Date,
+         isCompleted: Bool,
+         completedAt: Date?,
+         checkCount: Int,
+         isRecurring: Bool = false,
+         completedCount: Int = 0) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.intervalMinutes = intervalMinutes
+        self.nextCheckAt = nextCheckAt
+        self.isCompleted = isCompleted
+        self.completedAt = completedAt
+        self.checkCount = checkCount
+        self.isRecurring = isRecurring
+        self.completedCount = completedCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, intervalMinutes, nextCheckAt, isCompleted, completedAt, checkCount, isRecurring, completedCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        intervalMinutes = try c.decode(Int.self, forKey: .intervalMinutes)
+        nextCheckAt = try c.decode(Date.self, forKey: .nextCheckAt)
+        isCompleted = try c.decode(Bool.self, forKey: .isCompleted)
+        completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
+        checkCount = try c.decode(Int.self, forKey: .checkCount)
+        isRecurring = try c.decodeIfPresent(Bool.self, forKey: .isRecurring) ?? false
+        completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+    }
 }
 
 /// Gerenciador persistente de lembretes do mascote com checagem por segundo,
@@ -48,7 +90,7 @@ final class MascotReminderStore: ObservableObject {
     }
 
     /// Adiciona uma nova tarefa; `intervalMinutes` nil usa `Preferences.reminderDefaultMinutes` (padrão 30m).
-    func add(title: String, intervalMinutes: Int? = nil) {
+    func add(title: String, intervalMinutes: Int? = nil, isRecurring: Bool = false) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let minutes = max(1, intervalMinutes ?? Preferences.reminderDefaultMinutes)
@@ -61,7 +103,9 @@ final class MascotReminderStore: ObservableObject {
             nextCheckAt: now.addingTimeInterval(TimeInterval(minutes) * 60),
             isCompleted: false,
             completedAt: nil,
-            checkCount: 0
+            checkCount: 0,
+            isRecurring: isRecurring,
+            completedCount: 0
         )
         reminders.append(item)
         save()
@@ -69,12 +113,19 @@ final class MascotReminderStore: ObservableObject {
 
     func markCompleted(_ id: UUID) {
         guard let index = reminders.firstIndex(where: { $0.id == id }) else { return }
-        reminders[index].isCompleted = true
-        reminders[index].completedAt = Date()
+        if reminders[index].isRecurring {
+            let mins = max(1, reminders[index].intervalMinutes)
+            reminders[index].completedCount += 1
+            reminders[index].nextCheckAt = Date().addingTimeInterval(TimeInterval(mins) * 60)
+        } else {
+            reminders[index].isCompleted = true
+            reminders[index].completedAt = Date()
+        }
         if activePrompt?.id == id {
             activePrompt = nil
         }
         save()
+        MascotSoundEffect.play(.complete)
         onReminderCompleted?()
         evaluateDueReminders()
     }
@@ -119,6 +170,7 @@ final class MascotReminderStore: ObservableObject {
         let item = reminders[index]
         save()
         activePrompt = item
+        MascotSoundEffect.play(.reminder)
         if Preferences.reminderNotifySystem {
             onSendSystemNotification?(
                 L("Activity reminder"),
@@ -136,6 +188,7 @@ final class MascotReminderStore: ObservableObject {
         let item = reminders[dueIndex]
         save()
         activePrompt = item
+        MascotSoundEffect.play(.reminder)
         if Preferences.reminderNotifySystem {
             onSendSystemNotification?(
                 L("Activity reminder"),
@@ -208,6 +261,7 @@ private struct MascotRemindersView: View {
 
     @State private var draftTitle = ""
     @State private var taskMinutes = Preferences.reminderDefaultMinutes
+    @State private var isRecurring = false
     @State private var defaultMinutes = Preferences.reminderDefaultMinutes
     @State private var snoozeMinutes = Preferences.reminderSnoozeMinutes
     @State private var notifySystem = Preferences.reminderNotifySystem
@@ -336,6 +390,20 @@ private struct MascotRemindersView: View {
                     }
 
                     minuteStepper(value: $taskMinutes)
+
+                    Button {
+                        isRecurring.toggle()
+                    } label: {
+                        Image(systemName: "repeat")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(isRecurring ? .black : .white.opacity(0.72))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3.5)
+                            .background(isRecurring ? Color.antigravityMint : Color.white.opacity(0.08),
+                                        in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Repeat automatically"))
                 }
             }
         }
@@ -409,11 +477,23 @@ private struct MascotRemindersView: View {
             .help(L("Finished!"))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(reminder.title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 5) {
+                    Text(reminder.title)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if reminder.isRecurring {
+                        Image(systemName: "repeat")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.antigravityMint)
+                        if reminder.completedCount > 0 {
+                            Text("×\(reminder.completedCount)")
+                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .foregroundColor(.antigravityMint.opacity(0.85))
+                        }
+                    }
+                }
 
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(pendingMetaText(for: reminder, now: context.date, isAsking: isAsking))
@@ -671,7 +751,7 @@ private struct MascotRemindersView: View {
     private func submitNewTask() {
         let trimmed = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        store.add(title: trimmed, intervalMinutes: taskMinutes)
+        store.add(title: trimmed, intervalMinutes: taskMinutes, isRecurring: isRecurring)
         draftTitle = ""
     }
 

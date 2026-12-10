@@ -305,6 +305,36 @@ struct BatterySnapshot: Equatable, Sendable {
     }
 }
 
+/// Taxa instantânea de rede (download e upload agregados das interfaces ativas).
+struct NetworkSnapshot: Equatable, Sendable {
+    let downloadBytesPerSec: Double
+    let uploadBytesPerSec: Double
+
+    var downloadText: String { Self.formatRate(downloadBytesPerSec) }
+    var uploadText: String { Self.formatRate(uploadBytesPerSec) }
+
+    private static func formatRate(_ bytesPerSec: Double) -> String {
+        let clamped = max(0, bytesPerSec)
+        if clamped < 1024 {
+            return "\(Int(clamped.rounded())) B/s"
+        }
+        let kb = clamped / 1024
+        if kb < 1024 {
+            return String(format: kb >= 100 ? "%.0f KB/s" : "%.1f KB/s", kb)
+        }
+        let mb = kb / 1024
+        return String(format: mb >= 10 ? "%.1f MB/s" : "%.2f MB/s", mb)
+    }
+}
+
+/// Processo consumidor de CPU/RAM listado no card de Métricas do Mac.
+struct ProcessMetric: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let cpuPercent: Double
+    let memoryMB: Double
+}
+
 /// Monitora memória RAM + Swap, CPU, disco, bateria, térmica e uptime do MacBook
 /// em intervalos curtos, usando apenas APIs nativas do kernel e IOKit.
 @MainActor
@@ -314,6 +344,8 @@ final class MemoryMonitor: ObservableObject {
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var disk: DiskSnapshot?
     @Published private(set) var battery: BatterySnapshot?
+    @Published private(set) var network: NetworkSnapshot?
+    @Published private(set) var topProcesses: [ProcessMetric] = []
     @Published private(set) var thermal: ThermalLevel = .nominal
     @Published private(set) var uptimeSeconds: TimeInterval = 0
 
@@ -321,6 +353,7 @@ final class MemoryMonitor: ObservableObject {
     private static let maxHistorySamples = 20
     private var timer: Timer?
     private var previousCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
+    private var previousNetBytes: (rx: UInt64, tx: UInt64, date: Date)?
     private var pollCount = 0
 
     var uptimeText: String {
@@ -335,7 +368,7 @@ final class MemoryMonitor: ObservableObject {
 
     /// Inicia o polling (ou mantém rodando se já estiver ativo).
     func start() {
-        refresh(includeDisk: true)
+        refresh(includeDisk: true, includeProcesses: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             self?.refreshCPU()
         }
@@ -344,7 +377,8 @@ final class MemoryMonitor: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.pollCount += 1
-                self.refresh(includeDisk: self.pollCount % 10 == 0)
+                self.refresh(includeDisk: self.pollCount % 10 == 0,
+                             includeProcesses: self.pollCount % 3 == 0)
             }
         }
         timer?.tolerance = 0.5
@@ -357,19 +391,120 @@ final class MemoryMonitor: ObservableObject {
     }
 
     /// Atualiza as métricas locais do MacBook.
-    func refresh(includeDisk: Bool = false) {
+    func refresh(includeDisk: Bool = false, includeProcesses: Bool = true) {
         if let latest = MemorySnapshot.current() {
             if snapshot != latest {
                 snapshot = latest
             }
         }
         refreshCPU()
+        refreshNetwork()
         battery = BatterySnapshot.current()
         thermal = ThermalLevel.current
         uptimeSeconds = ProcessInfo.processInfo.systemUptime
         if includeDisk || disk == nil {
             disk = DiskSnapshot.current()
         }
+        if includeProcesses || topProcesses.isEmpty {
+            refreshTopProcesses()
+        }
+    }
+
+    private func refreshNetwork() {
+        guard let totals = Self.readNetworkTotals() else { return }
+        let now = Date()
+        defer { previousNetBytes = (totals.rx, totals.tx, now) }
+        guard let prev = previousNetBytes else {
+            if network == nil {
+                network = NetworkSnapshot(downloadBytesPerSec: 0, uploadBytesPerSec: 0)
+            }
+            return
+        }
+        let dt = now.timeIntervalSince(prev.date)
+        guard dt >= 0.25 else { return }
+        let rxDelta = totals.rx >= prev.rx ? Double(totals.rx - prev.rx) : 0
+        let txDelta = totals.tx >= prev.tx ? Double(totals.tx - prev.tx) : 0
+        network = NetworkSnapshot(downloadBytesPerSec: rxDelta / dt, uploadBytesPerSec: txDelta / dt)
+    }
+
+    private func refreshTopProcesses() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let parsed = Self.readTopProcesses()
+            Task { @MainActor [weak self] in
+                self?.topProcesses = parsed
+            }
+        }
+    }
+
+    private static func readNetworkTotals() -> (rx: UInt64, tx: UInt64)? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+
+        var rx: UInt64 = 0
+        var tx: UInt64 = 0
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let ptr = cursor {
+            defer { cursor = ptr.pointee.ifa_next }
+            guard let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK) else {
+                continue
+            }
+            let flags = Int32(ptr.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_RUNNING) != 0,
+                  (flags & IFF_LOOPBACK) == 0,
+                  let rawData = ptr.pointee.ifa_data else {
+                continue
+            }
+            let data = rawData.assumingMemoryBound(to: if_data.self).pointee
+            rx &+= UInt64(data.ifi_ibytes)
+            tx &+= UInt64(data.ifi_obytes)
+        }
+        return (rx, tx)
+    }
+
+    private nonisolated static func readTopProcesses() -> [ProcessMetric] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-Aceo", "pcpu,rss,comm", "-r"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            return []
+        }
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+              let output = String(data: data, encoding: .utf8) else {
+            return []
+        }
+
+        var results: [ProcessMetric] = []
+        for line in output.split(separator: "\n").dropFirst() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let parts = trimmed.split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: { $0.isWhitespace })
+            guard parts.count == 3,
+                  let cpu = Double(parts[0].replacingOccurrences(of: ",", with: ".")),
+                  let rssKB = Double(parts[1]) else {
+                continue
+            }
+            let command = URL(fileURLWithPath: String(parts[2])).lastPathComponent
+            guard !command.isEmpty, command != "ps", (cpu >= 0.2 || rssKB >= 80_000) else {
+                continue
+            }
+            let memMB = rssKB / 1024
+            results.append(ProcessMetric(id: "\(results.count)-\(command)",
+                                         name: command,
+                                         cpuPercent: cpu,
+                                         memoryMB: memMB))
+            if results.count >= 3 { break }
+        }
+        return results
     }
 
     func refreshCPU() {

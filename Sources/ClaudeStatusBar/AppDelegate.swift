@@ -12,11 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let memory = MemoryMonitor()
     private let activityMonitor = ClaudeActivityMonitor()
     private let reminderStore = MascotReminderStore()
+    private let pomodoro = PomodoroManager()
     private var notch: NotchOverlay!
     private var sideDock: SideDockOverlay!
     private var desktopPet: DesktopPetOverlay!
     private var customizer: MascotCustomizerController!
     private var remindersController: MascotRemindersController!
+    private var quickReminderBar: QuickReminderBarController!
+    private var hotKeyManager: GlobalHotKeyManager!
     private var lastPopoverClose = Date.distantPast
     private var cancellables: Set<AnyCancellable> = []
 
@@ -80,13 +83,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.desktopPet.playCelebrationBurst()
         }
         remindersController = MascotRemindersController(store: reminderStore)
+        quickReminderBar = QuickReminderBarController(store: reminderStore)
+        hotKeyManager = GlobalHotKeyManager { [weak self] in
+            self?.quickReminderBar.toggle()
+        }
+
+        pomodoro.onNotify = { [weak self] title, body in
+            self?.store.sendNotification(title: title, body: body)
+        }
+        pomodoro.onPhaseCompleted = { [weak self] _ in
+            self?.desktopPet.playCelebrationBurst()
+        }
 
         desktopPet = DesktopPetOverlay(
             monitor: activityMonitor,
             reminders: reminderStore,
+            memory: memory,
+            pomodoro: pomodoro,
             dockAnchorProvider: { [weak self] in self?.sideDock.currentAnchor },
             onOpenCustomizer: { [weak self] in self?.openMascotCustomizer() },
             onOpenReminders: { [weak self] in self?.openMascotReminders() },
+            onQuickReminder: { [weak self] in self?.quickReminderBar.show() },
             onToggleHooks: { [weak self] in _ = self?.toggleClaudeHooksAction() },
             onHidePet: { [weak self] in self?.setDesktopPetVisible(false) }
         )
@@ -101,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onStayStillChange: { [weak self] in self?.desktopPet.syncStayStillPreference() },
             onHangDurationChange: { [weak self] duration in self?.desktopPet.updateHangDuration(duration) },
             onOpenReminders: { [weak self] in self?.openMascotReminders() },
+            onPreviewPose: { [weak self] pose in self?.desktopPet.previewPose(pose) },
             onToggleHooks: { [weak self] in self?.toggleClaudeHooksAction() ?? ClaudeHooksInstaller.isInstalled }
         )
 
@@ -285,6 +303,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         remindersItem.target = self
         menu.addItem(remindersItem)
 
+        let quickReminderItem = NSMenuItem(title: L("Quick reminder… (⌥⌘R)"),
+                                           action: #selector(openQuickReminder),
+                                           keyEquivalent: "")
+        quickReminderItem.target = self
+        menu.addItem(quickReminderItem)
+
+        let pomodoroTitle = pomodoro.isActive
+            ? L("Focus mode (%@)", pomodoro.formattedRemaining)
+            : L("Focus mode (Pomodoro)")
+        let pomodoroItem = NSMenuItem(title: pomodoroTitle, action: nil, keyEquivalent: "")
+        let pomodoroMenu = NSMenu()
+        let focusStart = NSMenuItem(title: L("Start focus (%d min)", Preferences.pomodoroFocusMinutes),
+                                    action: #selector(startPomodoroFocus),
+                                    keyEquivalent: "")
+        focusStart.target = self
+        pomodoroMenu.addItem(focusStart)
+
+        let breakStart = NSMenuItem(title: L("Start break (%d min)", Preferences.pomodoroBreakMinutes),
+                                    action: #selector(startPomodoroBreak),
+                                    keyEquivalent: "")
+        breakStart.target = self
+        pomodoroMenu.addItem(breakStart)
+
+        if pomodoro.isActive {
+            pomodoroMenu.addItem(.separator())
+            let pauseItem = NSMenuItem(title: pomodoro.isPaused ? L("Resume") : L("Pause"),
+                                       action: #selector(togglePomodoroPause),
+                                       keyEquivalent: "")
+            pauseItem.target = self
+            pomodoroMenu.addItem(pauseItem)
+
+            let stopItem = NSMenuItem(title: L("Stop"),
+                                      action: #selector(stopPomodoro),
+                                      keyEquivalent: "")
+            stopItem.target = self
+            pomodoroMenu.addItem(stopItem)
+        }
+        pomodoroItem.submenu = pomodoroMenu
+        menu.addItem(pomodoroItem)
+
         let hooksTitle = ClaudeHooksInstaller.isInstalled
             ? L("Disconnect Claude Code hooks")
             : L("Connect Claude Code hooks")
@@ -450,6 +508,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func toggleDesktopPet() {
         setDesktopPetVisible(!Preferences.showDesktopPet)
+    }
+
+    @objc private func openQuickReminder() {
+        quickReminderBar.show()
+    }
+
+    @objc private func startPomodoroFocus() {
+        pomodoro.startFocus()
+        setDesktopPetVisible(true)
+    }
+
+    @objc private func startPomodoroBreak() {
+        pomodoro.startBreak()
+        setDesktopPetVisible(true)
+    }
+
+    @objc private func togglePomodoroPause() {
+        pomodoro.togglePause()
+    }
+
+    @objc private func stopPomodoro() {
+        pomodoro.stop()
     }
 
     private func setDesktopPetVisible(_ visible: Bool) {

@@ -459,7 +459,7 @@ final class ClaudeActivityMonitor: ObservableObject {
                 activity = .walking
                 clearStatus()
             }
-        case .idle, .walking, .asking, .parachuting, .celebrating, .hanging, .sitting, .angry:
+        case .idle, .walking, .asking, .parachuting, .celebrating, .hanging, .sitting, .angry, .sweating, .lowBattery, .sleeping, .petting, .dizzy, .focusing:
             break
         }
     }

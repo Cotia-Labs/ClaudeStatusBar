@@ -90,6 +90,11 @@ enum Preferences {
     private static let reminderSnoozeMinutesKey = "mascotReminderSnoozeMinutes"
     private static let reminderNotifySystemKey = "mascotReminderNotifySystem"
     private static let mascotRemindersKey = "mascotRemindersData"
+    private static let mascotSoundsEnabledKey = "mascotSoundsEnabled"
+    private static let mascotHardwareReactionsKey = "mascotHardwareReactions"
+    private static let mascotSleepIdleMinutesKey = "mascotSleepIdleMinutes"
+    private static let pomodoroFocusMinutesKey = "pomodoroFocusMinutes"
+    private static let pomodoroBreakMinutesKey = "pomodoroBreakMinutes"
     private static let mascotBodyColorKey = "mascotBodyColor"
     private static let mascotHatKey = "mascotHat"
     private static let mascotHatColorKey = "mascotHatColor"
@@ -109,6 +114,8 @@ enum Preferences {
     /// Opções padrão (em minutos) para checagem e soneca dos lembretes de atividade.
     static let reminderDefaultChoices: [Int] = [1, 5, 15, 30, 45, 60, 120]
     static let reminderSnoozeChoices: [Int] = [5, 10, 15, 30, 60]
+    static let pomodoroFocusChoices: [Int] = [15, 25, 35, 50]
+    static let pomodoroBreakChoices: [Int] = [5, 10, 15]
 
     static var refreshInterval: TimeInterval {
         get {
@@ -277,6 +284,47 @@ enum Preferences {
     static var mascotRemindersData: Data? {
         get { UserDefaults.standard.data(forKey: mascotRemindersKey) }
         set { UserDefaults.standard.set(newValue, forKey: mascotRemindersKey) }
+    }
+
+    /// Efeitos sonoros sutis do sistema para eventos do mascote e Pomodoro.
+    static var mascotSoundsEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: mascotSoundsEnabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: mascotSoundsEnabledKey) }
+    }
+
+    /// Reações vivas do mascote ao hardware (CPU quente/suando, bateria baixa, soneca).
+    static var mascotHardwareReactions: Bool {
+        get { UserDefaults.standard.object(forKey: mascotHardwareReactionsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: mascotHardwareReactionsKey) }
+    }
+
+    /// Minutos de inatividade até o mascote tirar uma soneca `Zzz` (0 desativa).
+    static var mascotSleepIdleMinutes: Int {
+        get {
+            guard let stored = UserDefaults.standard.object(forKey: mascotSleepIdleMinutesKey) as? Int else {
+                return 15
+            }
+            return max(0, stored)
+        }
+        set { UserDefaults.standard.set(max(0, newValue), forKey: mascotSleepIdleMinutesKey) }
+    }
+
+    /// Duração do foco Pomodoro em minutos (padrão 25 min).
+    static var pomodoroFocusMinutes: Int {
+        get {
+            let stored = UserDefaults.standard.integer(forKey: pomodoroFocusMinutesKey)
+            return stored >= 1 ? stored : 25
+        }
+        set { UserDefaults.standard.set(max(1, newValue), forKey: pomodoroFocusMinutesKey) }
+    }
+
+    /// Duração da pausa Pomodoro em minutos (padrão 5 min).
+    static var pomodoroBreakMinutes: Int {
+        get {
+            let stored = UserDefaults.standard.integer(forKey: pomodoroBreakMinutesKey)
+            return stored >= 1 ? stored : 5
+        }
+        set { UserDefaults.standard.set(max(1, newValue), forKey: pomodoroBreakMinutesKey) }
     }
 
     /// Personalização salva do mascote (cor do corpo, chapéu/acessório e óculos).

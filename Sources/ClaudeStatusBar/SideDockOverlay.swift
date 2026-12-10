@@ -39,7 +39,7 @@ final class SideDockOverlay {
     static let horizontalItemWidth: CGFloat = 78
     static let horizontalPadding: CGFloat = 10
     static let gearAreaWidth: CGFloat = 22
-    static let horizontalCalloutHeight: CGFloat = 280
+    static let horizontalCalloutHeight: CGFloat = 310
     static let calloutWidth: CGFloat = 264
     static let pointerWidth: CGFloat = 8
     static let calloutGap: CGFloat = 4
@@ -1413,6 +1413,50 @@ private struct SideDockCalloutView: View {
                 Text("\(L("Uptime")) \(memory.uptimeText)")
                     .font(.system(size: 9.5).monospacedDigit())
                     .foregroundColor(.white.opacity(0.5))
+            }
+
+            if let net = memory.network {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.antigravityMint)
+                        Text(net.downloadText)
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.78))
+                    }
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.cpuSky)
+                        Text(net.uploadText)
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.78))
+                    }
+                    Spacer()
+                }
+            }
+
+            if !memory.topProcesses.isEmpty {
+                Divider().background(Color.obsidianBorder)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("Top processes"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                    ForEach(memory.topProcesses) { proc in
+                        HStack(spacing: 6) {
+                            Text(proc.name)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.85))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer()
+                            Text(String(format: "%.1f%%", proc.cpuPercent))
+                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                                .foregroundColor(.cpuSky)
+                        }
+                    }
+                }
             }
         }
     }

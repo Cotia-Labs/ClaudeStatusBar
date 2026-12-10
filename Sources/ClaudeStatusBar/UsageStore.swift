@@ -25,7 +25,17 @@ final class UsageStore: ObservableObject {
     @Published private(set) var isRefreshing = false
     /// Versão mais nova já anunciada, seja pelo appcast do Sparkle ou pela
     /// API de releases do GitHub (fallback fora do bundle).
+    /// Estimativa de ritmo de consumo (burn rate) na janela atual.
+    struct BurnRateEstimate: Equatable {
+        let percentPerHour: Double
+        let secondsToLimit: TimeInterval?
+        let willHitLimitBeforeReset: Bool
+        let label: String
+    }
+
     @Published private(set) var availableUpdate: AvailableUpdate?
+    @Published private(set) var claudeBurnRate: BurnRateEstimate?
+    @Published private(set) var antigravityBurnRate: BurnRateEstimate?
 
     /// `url` só existe no caminho legado: com Sparkle a instalação é in-place,
     /// não há página de download para abrir no navegador.
@@ -52,6 +62,8 @@ final class UsageStore: ObservableObject {
     private var updateTimer: Timer?
     private var notifiedThresholds: Set<Int> = []
     private var lastWindowReset: Date?
+    private var claudeSamples: [(date: Date, utilization: Double, resetsAt: Date?)] = []
+    private var agySamples: [(date: Date, utilization: Double, resetsAt: Date?)] = []
 
     /// Utilization of the current session window, 0...1. Drives the gauge.
     var sessionFraction: Double { usage?.session?.fraction ?? 0 }
@@ -177,6 +189,7 @@ final class UsageStore: ObservableObject {
                 nextAllowedFetch = Date().addingTimeInterval(Self.minimumSpacing)
                 handleThresholds(snapshot)
                 usage = snapshot
+                claudeBurnRate = recordSample(for: snapshot.session, into: &claudeSamples)
                 lastGoodUpdate = Date()
             case .failure(let error):
                 usageError = error.localizedDescription
@@ -188,7 +201,10 @@ final class UsageStore: ObservableObject {
             case nil: secondUsage = nil; secondError = nil
             }
             switch await antigravityResult {
-            case .success(let snapshot): antigravity = snapshot; antigravityError = nil
+            case .success(let snapshot):
+                antigravity = snapshot
+                antigravityBurnRate = recordSample(for: snapshot.primarySession, into: &agySamples)
+                antigravityError = nil
             case .failure(let error): antigravityError = error.localizedDescription
             case nil: antigravity = nil; antigravityError = nil
             }
@@ -239,11 +255,63 @@ final class UsageStore: ObservableObject {
             switch await Self.fetchAntigravity(self.antigravityFetcher) {
             case .success(let snapshot):
                 self.antigravity = snapshot
+                self.antigravityBurnRate = self.recordSample(for: snapshot.primarySession, into: &self.agySamples)
                 self.antigravityError = nil
             case .failure(let error):
                 self.antigravityError = error.localizedDescription
             }
         }
+    }
+
+    private func recordSample(
+        for window: UsageWindow?,
+        into buffer: inout [(date: Date, utilization: Double, resetsAt: Date?)]
+    ) -> BurnRateEstimate? {
+        guard let window else {
+            buffer.removeAll()
+            return nil
+        }
+        let now = Date()
+        if let last = buffer.last,
+           (last.resetsAt != window.resetsAt && (last.resetsAt != nil || window.resetsAt != nil))
+            || window.utilization + 3 < last.utilization {
+            buffer.removeAll()
+        }
+        buffer.append((now, window.utilization, window.resetsAt))
+        let cutoff = now.addingTimeInterval(-3600)
+        buffer.removeAll { $0.date < cutoff }
+
+        guard buffer.count >= 2,
+              let oldest = buffer.first,
+              let newest = buffer.last else {
+            return nil
+        }
+        let dt = newest.date.timeIntervalSince(oldest.date)
+        let delta = newest.utilization - oldest.utilization
+        guard dt >= 120, delta >= 0.5 else { return nil }
+
+        let perHour = delta / (dt / 3600)
+        guard perHour > 0.5 else { return nil }
+
+        let remainingPct = max(0, 100 - newest.utilization)
+        let secondsToLimit: TimeInterval? = remainingPct > 0 ? (remainingPct / perHour) * 3600 : 0
+        var hitsBeforeReset = false
+        if let resetsAt = window.resetsAt, let ttl = secondsToLimit {
+            hitsBeforeReset = ttl < max(0, resetsAt.timeIntervalSince(now))
+        }
+
+        let label: String
+        if let ttl = secondsToLimit, hitsBeforeReset, ttl > 0 {
+            label = L("At this pace, 100%% in %@", Formatters.briefDuration(ttl))
+        } else {
+            label = L("~%d%%/h pace", Int(perHour.rounded()))
+        }
+        return BurnRateEstimate(
+            percentPerHour: perHour,
+            secondsToLimit: secondsToLimit,
+            willHitLimitBeforeReset: hitsBeforeReset,
+            label: label
+        )
     }
 
     private static func fetchUsage(_ fetcher: UsageFetcher) async -> Result<UsageSnapshot, Error> {
@@ -278,7 +346,11 @@ final class UsageStore: ObservableObject {
 enum Formatters {
     /// "2 h 46 min" — the countdown shown next to an open window.
     static func countdown(to date: Date, now: Date = Date()) -> String {
-        let remaining = max(0, date.timeIntervalSince(now))
+        briefDuration(max(0, date.timeIntervalSince(now)))
+    }
+
+    static func briefDuration(_ interval: TimeInterval) -> String {
+        let remaining = max(0, interval)
         let hours = Int(remaining) / 3600
         let minutes = (Int(remaining) % 3600) / 60
         let seconds = Int(remaining) % 60

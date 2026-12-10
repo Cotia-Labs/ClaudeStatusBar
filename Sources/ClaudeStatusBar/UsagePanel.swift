@@ -119,6 +119,9 @@ struct UsagePanel: View {
                                  window: row.window,
                                  color: tint)
                     }
+                    if let burn = store.claudeBurnRate {
+                        burnRateBadge(burn, tint: tint)
+                    }
                 }
                 .opacity(error == nil ? 1 : 0.55)
             } else if error == nil {
@@ -175,6 +178,9 @@ struct UsagePanel: View {
                 VStack(spacing: 8) {
                     ForEach(Array(agy.groups.enumerated()), id: \.offset) { _, group in
                         antigravityGroupRow(group, color: tint)
+                    }
+                    if let burn = store.antigravityBurnRate {
+                        burnRateBadge(burn, tint: tint)
                     }
                 }
                 .opacity(store.antigravityError == nil ? 1 : 0.55)
@@ -384,6 +390,59 @@ struct UsagePanel: View {
                     }
                 }
             }
+
+            if let net = memory.network {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.antigravityMint)
+                        Text(net.downloadText)
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.78))
+                    }
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.cpuSky)
+                        Text(net.uploadText)
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.78))
+                    }
+                    Spacer()
+                    Text(L("Network"))
+                        .font(.system(size: 9))
+                        .foregroundColor(.white.opacity(0.42))
+                }
+            }
+
+            if !memory.topProcesses.isEmpty {
+                Divider().background(Color.obsidianBorder)
+                VStack(alignment: .leading, spacing: 3.5) {
+                    Text(L("Top processes"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                    ForEach(memory.topProcesses) { proc in
+                        HStack(spacing: 6) {
+                            Text(proc.name)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.84))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer()
+                            Text(String(format: "%.1f%%", proc.cpuPercent))
+                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                .foregroundColor(.cpuSky)
+                            Text(proc.memoryMB >= 1024
+                                 ? String(format: "%.1fG", proc.memoryMB / 1024)
+                                 : String(format: "%.0fM", proc.memoryMB))
+                                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                                .foregroundColor(.white.opacity(0.52))
+                                .frame(width: 36, alignment: .trailing)
+                        }
+                    }
+                }
+            }
         }
         .padding(11)
         .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -412,6 +471,22 @@ struct UsagePanel: View {
         case .serious: return .claudeOrange
         case .critical: return .red
         }
+    }
+
+    private func burnRateBadge(_ burn: UsageStore.BurnRateEstimate, tint: Color) -> some View {
+        let color: Color = burn.willHitLimitBeforeReset ? .memoryAmber : tint
+        return HStack(spacing: 5) {
+            Image(systemName: burn.willHitLimitBeforeReset ? "flame.fill" : "gauge.medium")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundColor(color)
+            Text(burn.label)
+                .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                .foregroundColor(.white.opacity(0.75))
+            Spacer()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     // MARK: - Banners e rodapé

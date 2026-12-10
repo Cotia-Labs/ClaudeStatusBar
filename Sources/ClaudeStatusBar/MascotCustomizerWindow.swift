@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Estúdio de personalização do mascote seguindo exatamente a linguagem visual
-/// obsidian + dot-matrix do painel principal (`UsagePanel`).
+/// Estúdio de personalização e configurações do mascote em layout split de duas colunas,
+/// seguindo o mesmo sistema visual obsidian + hairline + acentos do `UsagePanel`.
 @MainActor
 final class MascotCustomizerController {
     private let monitor: ClaudeActivityMonitor
@@ -14,6 +14,7 @@ final class MascotCustomizerController {
     private let onStayStillChange: () -> Void
     private let onHangDurationChange: (TimeInterval) -> Void
     private let onOpenReminders: () -> Void
+    private let onPreviewPose: (MascotActivity) -> Void
     private let onToggleHooks: () -> Bool
 
     private var window: NSWindow?
@@ -27,6 +28,7 @@ final class MascotCustomizerController {
          onStayStillChange: @escaping () -> Void,
          onHangDurationChange: @escaping (TimeInterval) -> Void,
          onOpenReminders: @escaping () -> Void,
+         onPreviewPose: @escaping (MascotActivity) -> Void,
          onToggleHooks: @escaping () -> Bool) {
         self.monitor = monitor
         self.onAppearanceChange = onAppearanceChange
@@ -37,6 +39,7 @@ final class MascotCustomizerController {
         self.onStayStillChange = onStayStillChange
         self.onHangDurationChange = onHangDurationChange
         self.onOpenReminders = onOpenReminders
+        self.onPreviewPose = onPreviewPose
         self.onToggleHooks = onToggleHooks
     }
 
@@ -57,6 +60,7 @@ final class MascotCustomizerController {
             onStayStillChange: onStayStillChange,
             onHangDurationChange: onHangDurationChange,
             onOpenReminders: onOpenReminders,
+            onPreviewPose: onPreviewPose,
             onToggleHooks: onToggleHooks
         )
         let controller = NSHostingController(rootView: view)
@@ -76,6 +80,32 @@ final class MascotCustomizerController {
     }
 }
 
+// MARK: - Seções e abas
+
+private enum StudioSection: String, CaseIterable, Identifiable {
+    case appearance
+    case behavior
+    case animations
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: return L("Appearance")
+        case .behavior: return L("Behavior")
+        case .animations: return L("Animations")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .appearance: return "paintpalette"
+        case .behavior: return "slider.horizontal.3"
+        case .animations: return "sparkles"
+        }
+    }
+}
+
 private enum CustomizerTab: String, CaseIterable, Identifiable {
     case style
     case head
@@ -92,7 +122,25 @@ private enum CustomizerTab: String, CaseIterable, Identifiable {
         case .extras: return L("Extras")
         }
     }
+
+    var countBadge: String? {
+        switch self {
+        case .style: return nil
+        case .head: return "\(MascotHat.allCases.count)"
+        case .face: return "\(MascotEyewear.allCases.count)"
+        case .extras: return "\(MascotExtra.allCases.count)"
+        }
+    }
 }
+
+private struct AnimationPoseItem: Identifiable {
+    let title: String
+    let symbol: String
+    let activity: MascotActivity
+    var id: String { "\(activity)-\(title)" }
+}
+
+// MARK: - View principal
 
 private struct MascotCustomizerView: View {
     @ObservedObject var monitor: ClaudeActivityMonitor
@@ -104,531 +152,770 @@ private struct MascotCustomizerView: View {
     var onStayStillChange: () -> Void
     var onHangDurationChange: (TimeInterval) -> Void
     var onOpenReminders: () -> Void
+    var onPreviewPose: (MascotActivity) -> Void
     var onToggleHooks: () -> Bool
 
     @State private var appearance = Preferences.mascotAppearance
     @State private var previewActivity: MascotActivity = .walking
     @State private var facingLeft = false
+    @State private var activeSection: StudioSection = .appearance
     @State private var activeTab: CustomizerTab = .style
+
     @State private var stayStill = Preferences.desktopPetStayStill
     @State private var hangDuration = Preferences.desktopPetHangDuration
+    @State private var macReactions = Preferences.mascotHardwareReactions
+    @State private var sleepIdleMinutes = Preferences.mascotSleepIdleMinutes
+    @State private var mascotSounds = Preferences.mascotSoundsEnabled
+    @State private var focusMinutes = Preferences.pomodoroFocusMinutes
+    @State private var breakMinutes = Preferences.pomodoroBreakMinutes
     @State private var hooksConnected = ClaudeHooksInstaller.isInstalled
 
-    private let previewStates: [(title: String, activity: MascotActivity)] = [
-        (L("Walk"), .walking),
-        (L("Sit"), .sitting),
-        (L("Hang"), .hanging),
-        (L("Angry"), .angry),
-        (L("Code"), .coding),
-        (L("Think"), .thinking),
-        (L("Ask"), .asking),
-        (L("Delegate"), .delegating),
-        (L("Rocket"), .celebrating),
-        (L("Parachute"), .parachuting)
+    private let sleepIdleChoices: [Int] = [0, 5, 15, 30]
+
+    private let movementPoses: [AnimationPoseItem] = [
+        AnimationPoseItem(title: L("Walk"), symbol: "figure.walk", activity: .walking),
+        AnimationPoseItem(title: L("Sit"), symbol: "dock.rectangle", activity: .sitting),
+        AnimationPoseItem(title: L("Hang"), symbol: "arrow.up.to.line", activity: .hanging),
+        AnimationPoseItem(title: L("Parachute"), symbol: "wind", activity: .parachuting)
+    ]
+
+    private let claudeLivePoses: [AnimationPoseItem] = [
+        AnimationPoseItem(title: L("Code"), symbol: "chevron.left.forwardslash.chevron.right", activity: .coding),
+        AnimationPoseItem(title: L("Think"), symbol: "sparkles", activity: .thinking),
+        AnimationPoseItem(title: L("Ask"), symbol: "questionmark.bubble", activity: .asking),
+        AnimationPoseItem(title: L("Delegate"), symbol: "cpu", activity: .delegating),
+        AnimationPoseItem(title: L("Rocket"), symbol: "flame", activity: .celebrating)
+    ]
+
+    private let reactionPoses: [AnimationPoseItem] = [
+        AnimationPoseItem(title: L("Focus"), symbol: "timer", activity: .focusing),
+        AnimationPoseItem(title: L("Sleep"), symbol: "moon.zzz", activity: .sleeping),
+        AnimationPoseItem(title: L("Sweat"), symbol: "drop", activity: .sweating),
+        AnimationPoseItem(title: L("Low battery"), symbol: "battery.25", activity: .lowBattery),
+        AnimationPoseItem(title: L("Pet"), symbol: "heart", activity: .petting),
+        AnimationPoseItem(title: L("Dizzy"), symbol: "tornado", activity: .dizzy),
+        AnimationPoseItem(title: L("Angry"), symbol: "bolt.fill", activity: .angry)
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            header
-            stageCard
-            wardrobeCard
-            behaviorCard
-            hooksCard
-            statusFooter
+        HStack(spacing: 0) {
+            sidebarStage
+            Rectangle()
+                .fill(Color.obsidianBorder)
+                .frame(width: 1)
+            workspaceColumn
         }
-        .padding(.top, 28)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 12)
-        .frame(width: 396)
-        .background(
-            ZStack {
-                Color.obsidianSurface
-                DotMatrixBackground(opacity: 0.08)
-            }
-        )
+        .frame(width: 680, height: 500)
+        .background(Color.obsidianSurface)
         .preferredColorScheme(.dark)
+        .onAppear(perform: syncFromPreferences)
         .onChange(of: appearance) { newValue in
             Preferences.mascotAppearance = newValue
             onAppearanceChange()
         }
     }
 
-    // MARK: - Header (espelhando UsagePanel)
+    // MARK: - Coluna Esquerda (Palco ao Vivo)
 
-    private var header: some View {
-        HStack(spacing: 10) {
+    private var sidebarStage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sidebarHeader
+            heroStageCanvas
+            buildSummaryCard
+            quickActionBar
+            Spacer(minLength: 4)
+            sidebarFooter
+        }
+        .padding(.top, 36)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+        .frame(width: 240)
+        .frame(maxHeight: .infinity)
+        .background(Color.black.opacity(0.28))
+    }
+
+    private var sidebarHeader: some View {
+        HStack(spacing: 9) {
             CircularRingGauge(fraction: 1.0,
                               color: appearance.bodyColor.color,
-                              size: 32,
-                              lineWidth: 2.6) {
-                ClaudeMascot(color: .white, pixel: 0.85)
+                              size: 30,
+                              lineWidth: 2.4) {
+                ClaudeMascot(color: .white, pixel: 0.8)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(L("Mascot Studio"))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(.white)
-                Text(outfitSubtitle)
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.48))
-                    .lineLimit(1)
-            }
 
-            Spacer()
-
-            Button(action: onOpenReminders) {
-                Image(systemName: "bell.badge")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.memoryAmber)
-                    .frame(width: 26, height: 26)
-                    .background(Color.obsidianInset, in: Circle())
-                    .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(hooksConnected ? Color.antigravityMint : Color.white.opacity(0.32))
+                        .frame(width: 6, height: 6)
+                    Text(hooksConnected ? L("Hooks active") : L("Local mode"))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.white.opacity(hooksConnected ? 0.82 : 0.48))
+                }
             }
-            .buttonStyle(.plain)
-            .help(L("Mascot reminders"))
-
-            Button(action: randomizeAppearance) {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.78))
-                    .frame(width: 26, height: 26)
-                    .background(Color.obsidianInset, in: Circle())
-                    .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
-            }
-            .buttonStyle(.plain)
-            .help(L("Randomize"))
-
-            Button(action: resetAppearance) {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.78))
-                    .frame(width: 26, height: 26)
-                    .background(Color.obsidianInset, in: Circle())
-                    .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
-            }
-            .buttonStyle(.plain)
-            .help(L("Reset"))
+            Spacer(minLength: 0)
         }
     }
 
-    private var outfitSubtitle: String {
-        let parts = [
-            appearance.bodyColor.title,
-            appearance.hat == .none ? nil : appearance.hat.title,
-            appearance.eyewear == .none ? nil : appearance.eyewear.title,
-            appearance.extra == .none ? nil : appearance.extra.title
-        ].compactMap { $0 }
-        return parts.joined(separator: " · ")
-    }
+    private var heroStageCanvas: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.black.opacity(0.62))
 
-    // MARK: - Palco ao vivo
+            DotMatrixBackground(opacity: 0.12)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-    private var stageCard: some View {
-        VStack(spacing: 9) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.black.opacity(0.55))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(Color.obsidianBorder, lineWidth: 0.75)
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [appearance.bodyColor.color.opacity(0.18), .clear],
+                        center: .center,
+                        startRadius: 6,
+                        endRadius: 84
                     )
+                )
+                .frame(width: 176, height: 150)
 
-                DotMatrixBackground(opacity: 0.11)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-                Circle()
+            VStack {
+                Spacer()
+                Rectangle()
                     .fill(
-                        RadialGradient(
-                            colors: [appearance.bodyColor.color.opacity(0.20), .clear],
-                            center: .center,
-                            startRadius: 4,
-                            endRadius: 68
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(0.16), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
                     )
-                    .frame(width: 136, height: 110)
-
-                HStack(spacing: 16) {
-                    PixelMascotSprite(
-                        appearance: appearance,
-                        activity: previewActivity,
-                        facingLeft: facingLeft,
-                        pixel: 3.2
-                    )
-
-                    if previewActivity == .delegating {
-                        SubagentBotSprite(
-                            style: .cyanBot,
-                            parachuting: false,
-                            pixel: 2.5
-                        )
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-
-                // Botão discreto para espelhar esquerda/direita e inspecionar capas/mochilas
-                VStack {
-                    HStack {
-                        Spacer()
-                        Button {
-                            facingLeft.toggle()
-                        } label: {
-                            Image(systemName: "arrow.left.and.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.75))
-                                .frame(width: 24, height: 24)
-                                .background(Color.obsidianSurface.opacity(0.85), in: Circle())
-                                .overlay(Circle().stroke(Color.obsidianBorder, lineWidth: 0.75))
-                        }
-                        .buttonStyle(.plain)
-                        .help(L("Flip direction"))
-                    }
-                    Spacer()
-                }
-                .padding(8)
+                    .frame(height: 1)
+                    .padding(.horizontal, 26)
+                    .padding(.bottom, 28)
             }
-            .frame(height: 114)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                PixelMascotSprite(
+                    appearance: appearance,
+                    activity: previewActivity,
+                    facingLeft: facingLeft,
+                    pixel: 3.7
+                )
+
+                if previewActivity == .delegating {
+                    SubagentBotSprite(
+                        style: .cyanBot,
+                        parachuting: false,
+                        pixel: 2.5
+                    )
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .padding(.top, 8)
+
+            VStack {
                 HStack(spacing: 6) {
-                    ForEach(previewStates, id: \.title) { item in
-                        let selected = previewActivity == item.activity
-                        Button {
-                            triggerPreview(item.activity)
-                        } label: {
-                            Text(item.title)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(selected ? .black : .white.opacity(0.78))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
-                                .background(selected ? Color.claudeOrange : Color.white.opacity(0.06), in: Capsule())
-                                .overlay(
-                                    Capsule().stroke(selected ? Color.clear : Color.obsidianBorder, lineWidth: 0.75)
-                                )
-                        }
-                        .buttonStyle(.plain)
+                    Text(activePoseTitle)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.82))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.obsidianSurface.opacity(0.85), in: Capsule())
+                        .overlay(Capsule().stroke(Color.obsidianBorder, lineWidth: 0.75))
+
+                    Spacer()
+
+                    StudioIconCircleButton(symbol: "arrow.left.and.right",
+                                           helpText: L("Flip direction")) {
+                        facingLeft.toggle()
                     }
                 }
+                Spacer()
             }
+            .padding(8)
         }
-        .padding(10)
-        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(height: 196)
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.obsidianBorder, lineWidth: 0.75)
         )
     }
 
-    // MARK: - Guarda-roupa com abas (altura fixa para não pular a janela)
+    private var buildSummaryCard: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                  alignment: .leading,
+                  spacing: 7) {
+            summarySlot(label: L("Color"), value: appearance.bodyColor.title)
+            summarySlot(label: L("Head"), value: appearance.hat.title)
+            summarySlot(label: L("Face"), value: appearance.eyewear.title)
+            summarySlot(label: L("Extra"), value: appearance.extra.title)
+        }
+        .padding(10)
+        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
+    }
 
-    private var wardrobeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 4) {
-                ForEach(CustomizerTab.allCases) { tab in
-                    let selected = activeTab == tab
-                    Button {
-                        activeTab = tab
-                    } label: {
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                            .foregroundColor(selected ? .white : .white.opacity(0.58))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5.5)
-                            .background(
-                                selected ? Color.white.opacity(0.11) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(selected ? Color.obsidianBorder : Color.clear, lineWidth: 0.75)
-                            )
-                    }
-                    .buttonStyle(.plain)
+    private func summarySlot(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1.5) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(.white.opacity(0.45))
+            Text(value)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(.white.opacity(0.92))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var quickActionBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                StudioSecondaryButton(title: L("Randomize"), symbol: "shuffle", action: randomizeAppearance)
+                StudioSecondaryButton(title: L("Reset"), symbol: "arrow.counterclockwise", action: resetAppearance)
+            }
+
+            StudioActionButton(
+                title: L("Mascot reminders"),
+                symbol: "bell.badge",
+                symbolColor: .memoryAmber,
+                shortcut: "⌥⌘R",
+                action: onOpenReminders
+            )
+        }
+    }
+
+    private var sidebarFooter: some View {
+        HStack(spacing: 4) {
+            Text(AppInfo.displayName)
+            Spacer()
+            Text(AppInfo.versionLabel)
+        }
+        .font(.system(size: 10))
+        .foregroundColor(.white.opacity(0.32))
+        .padding(.horizontal, 2)
+    }
+
+    // MARK: - Coluna Direita (Workspace de Configuração)
+
+    private var workspaceColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            workspaceSectionBar
+                .padding(.top, 16)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+
+            Rectangle()
+                .fill(Color.obsidianBorder.opacity(0.75))
+                .frame(height: 1)
+
+            Group {
+                switch activeSection {
+                case .appearance:
+                    appearanceWorkspace
+                case .behavior:
+                    behaviorWorkspace
+                case .animations:
+                    animationsWorkspace
                 }
             }
-            .padding(3)
-            .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            ZStack {
+                Color.obsidianSurface
+                DotMatrixBackground(opacity: 0.06)
+            }
+        )
+    }
+
+    private var workspaceSectionBar: some View {
+        HStack(spacing: 4) {
+            ForEach(StudioSection.allCases) { section in
+                let selected = activeSection == section
+                SectionTabButton(
+                    title: section.title,
+                    symbol: section.symbol,
+                    selected: selected
+                ) {
+                    if Preferences.reduceMotion {
+                        activeSection = section
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            activeSection = section
+                        }
+                    }
+                }
+            }
+        }
+        .padding(3)
+        .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - Workspace 1: Aparência
+
+    private var appearanceWorkspace: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                ForEach(CustomizerTab.allCases) { tab in
+                    AppearanceSubTabButton(
+                        title: tab.title,
+                        countBadge: tab.countBadge,
+                        selected: activeTab == tab
+                    ) {
+                        activeTab = tab
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 12)
+            .padding(.horizontal, 16)
 
             Group {
                 switch activeTab {
                 case .style:
                     styleTab
                 case .head:
-                    hatTab
+                    wardrobeGrid(items: MascotHat.allCases,
+                                 selection: appearance.hat,
+                                 title: \.title) { sample, hat in
+                        var copy = sample
+                        copy.hat = hat
+                        return copy
+                    } onSelect: { appearance.hat = $0 }
                 case .face:
-                    eyewearTab
+                    wardrobeGrid(items: MascotEyewear.allCases,
+                                 selection: appearance.eyewear,
+                                 title: \.title) { sample, eyewear in
+                        var copy = sample
+                        copy.eyewear = eyewear
+                        return copy
+                    } onSelect: { appearance.eyewear = $0 }
                 case .extras:
-                    extrasTab
+                    wardrobeGrid(items: MascotExtra.allCases,
+                                 selection: appearance.extra,
+                                 title: \.title) { sample, extra in
+                        var copy = sample
+                        copy.extra = extra
+                        return copy
+                    } onSelect: { appearance.extra = $0 }
                 }
             }
-            .frame(height: 236, alignment: .top)
         }
-        .padding(10)
-        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.obsidianBorder, lineWidth: 0.75)
-        )
     }
 
     private var styleTab: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
-                // Cores do corpo (10 presets)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L("Mascot color"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.58))
+                // Cor do corpo
+                settingsGroupCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(L("Mascot color"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.72))
+                            Spacer()
+                            Text(appearance.bodyColor.title)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.82))
+                        }
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 9) {
-                        ForEach(MascotColorPreset.allCases) { preset in
-                            let selected = appearance.bodyColor == preset
-                            Button {
-                                appearance.bodyColor = preset
-                            } label: {
-                                Circle()
-                                    .fill(preset.color)
-                                    .frame(width: 22, height: 22)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(Color.white, lineWidth: selected ? 2 : 0)
-                                            .padding(-3)
-                                    )
-                                    .shadow(color: preset.color.opacity(selected ? 0.5 : 0), radius: 5)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
+                            ForEach(MascotColorPreset.allCases) { preset in
+                                ColorSwatchButton(
+                                    color: preset.color,
+                                    size: 26,
+                                    selected: appearance.bodyColor == preset,
+                                    helpText: preset.title
+                                ) {
+                                    appearance.bodyColor = preset
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .help(preset.title)
                         }
                     }
                 }
 
                 // Cor de destaque dos acessórios
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(L("Accessory color"))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.58))
-                        Spacer()
-                        if !appearance.usesAccentColor {
-                            Text(L("Applies to caps, wizard, cape…"))
-                                .font(.system(size: 9.5))
-                                .foregroundColor(.white.opacity(0.35))
-                        }
-                    }
-
-                    HStack(spacing: 11) {
-                        ForEach(MascotAccessoryColor.allCases) { accent in
-                            let selected = appearance.hatColor == accent
-                            Button {
-                                appearance.hatColor = accent
-                            } label: {
-                                Circle()
-                                    .fill(accent.color)
-                                    .frame(width: 19, height: 19)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(Color.white, lineWidth: selected ? 2 : 0)
-                                            .padding(-3)
-                                    )
+                settingsGroupCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(L("Accessory color"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.72))
+                            Spacer()
+                            if !appearance.usesAccentColor {
+                                Text(L("Applies to caps, wizard, cape…"))
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(.white.opacity(0.42))
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                    .opacity(appearance.usesAccentColor ? 1 : 0.45)
-                }
 
-                // Combos prontos em 1 clique
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L("Presets"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.58))
-
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
-                        ForEach(MascotPreset.all) { preset in
-                            let selected = appearance == preset.appearance
-                            Button {
-                                appearance = preset.appearance
-                            } label: {
-                                Text(preset.title)
-                                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
-                                    .foregroundColor(selected ? .black : .white.opacity(0.84))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 5.5)
-                                    .background(
-                                        selected ? Color.claudeOrange : Color.white.opacity(0.05),
-                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .stroke(selected ? Color.clear : Color.obsidianBorder, lineWidth: 0.75)
-                                    )
+                        HStack(spacing: 14) {
+                            ForEach(MascotAccessoryColor.allCases) { accent in
+                                ColorSwatchButton(
+                                    color: accent.color,
+                                    size: 21,
+                                    selected: appearance.hatColor == accent,
+                                    helpText: nil
+                                ) {
+                                    appearance.hatColor = accent
+                                }
                             }
-                            .buttonStyle(.plain)
+                            Spacer(minLength: 0)
+                        }
+                        .opacity(appearance.usesAccentColor ? 1 : 0.45)
+                    }
+                }
+
+                // Presets completos
+                settingsGroupCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L("Presets"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.72))
+
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 7) {
+                            ForEach(MascotPreset.all) { preset in
+                                PresetChipButton(
+                                    preset: preset,
+                                    selected: appearance == preset.appearance
+                                ) {
+                                    appearance = preset.appearance
+                                }
+                            }
                         }
                     }
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
     }
 
-    private var hatTab: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-                ForEach(MascotHat.allCases) { hat in
-                    var sample = appearance
-                    sample.hat = hat
-                    return wardrobeTile(
-                        title: hat.title,
-                        selected: appearance.hat == hat,
-                        sample: sample
-                    ) {
-                        appearance.hat = hat
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private var eyewearTab: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-                ForEach(MascotEyewear.allCases) { eyewear in
-                    var sample = appearance
-                    sample.eyewear = eyewear
-                    return wardrobeTile(
-                        title: eyewear.title,
-                        selected: appearance.eyewear == eyewear,
-                        sample: sample
-                    ) {
-                        appearance.eyewear = eyewear
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private var extrasTab: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-                ForEach(MascotExtra.allCases) { extra in
-                    var sample = appearance
-                    sample.extra = extra
-                    return wardrobeTile(
-                        title: extra.title,
-                        selected: appearance.extra == extra,
-                        sample: sample
-                    ) {
-                        appearance.extra = extra
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private func wardrobeTile(
-        title: String,
-        selected: Bool,
-        sample: MascotAppearance,
-        action: @escaping () -> Void
+    private func wardrobeGrid<Item: Identifiable & Hashable>(
+        items: [Item],
+        selection: Item,
+        title: KeyPath<Item, String>,
+        applying: @escaping (MascotAppearance, Item) -> MascotAppearance,
+        onSelect: @escaping (Item) -> Void
     ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                PixelMascotSprite(
-                    appearance: sample,
-                    activity: .idle,
-                    facingLeft: false,
-                    pixel: 1.0,
-                    animated: false
-                )
-                .frame(height: 28)
-
-                Text(title)
-                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
-                    .foregroundColor(selected ? .white : .white.opacity(0.75))
-                    .lineLimit(1)
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(items) { item in
+                    let sample = applying(appearance, item)
+                    WardrobeTileButton(
+                        title: item[keyPath: title],
+                        selected: selection == item,
+                        sample: sample
+                    ) {
+                        onSelect(item)
+                    }
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .padding(.horizontal, 4)
-            .background(
-                selected ? Color.claudeOrange.opacity(0.16) : Color.white.opacity(0.035),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(selected ? Color.claudeOrange : Color.obsidianBorder,
-                            lineWidth: selected ? 1.25 : 0.75)
-            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
-        .buttonStyle(.plain)
     }
 
-    // MARK: - Comportamento (ficar quieto + tempo pendurado no topo)
+    // MARK: - Workspace 2: Comportamento (macOS Settings)
 
-    private var behaviorCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: stayStill ? "pause.circle.fill" : "figure.walk")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(stayStill ? .claudeOrange : .white.opacity(0.65))
-                Text(L("Stay still"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.white)
-                Spacer()
-                Button {
-                    stayStill.toggle()
-                    Preferences.desktopPetStayStill = stayStill
-                    onStayStillChange()
-                } label: {
-                    Text(stayStill ? L("On") : L("Off"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(stayStill ? .black : .white.opacity(0.78))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(stayStill ? Color.claudeOrange : Color.white.opacity(0.1), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+    private var behaviorWorkspace: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                settingsSection(title: L("Movement & Desk")) {
+                    VStack(spacing: 0) {
+                        settingsToggleRow(
+                            title: L("Stay still"),
+                            subtitle: L("Pause autonomous walking on the desktop"),
+                            isOn: Binding(
+                                get: { stayStill },
+                                set: { newValue in
+                                    stayStill = newValue
+                                    Preferences.desktopPetStayStill = newValue
+                                    onStayStillChange()
+                                }
+                            )
+                        )
 
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.up.to.line")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.6))
-                Text(L("Hang timer"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.82))
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
-                    ForEach(Preferences.hangDurationChoices, id: \.self) { choice in
-                        let selected = abs(hangDuration - choice) < 0.5
-                        Button {
+                        settingsDivider
+
+                        settingsPickerRow(
+                            title: L("Top hang timer"),
+                            subtitle: L("Countdown before parachute drop"),
+                            options: Preferences.hangDurationChoices.map { choice in
+                                (choice, shortDurationLabel(choice))
+                            },
+                            isSelected: { abs(hangDuration - $0) < 0.5 }
+                        ) { choice in
                             hangDuration = choice
                             Preferences.desktopPetHangDuration = choice
                             onHangDurationChange(choice)
-                        } label: {
-                            Text(shortDurationLabel(choice))
-                                .font(.system(size: 9.5, weight: selected ? .semibold : .medium, design: .rounded))
-                                .foregroundColor(selected ? .black : .white.opacity(0.75))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(selected ? Color.claudeOrange : Color.white.opacity(0.08),
-                                            in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                    }
+                }
+
+                settingsSection(title: L("Reactions & Audio")) {
+                    VStack(spacing: 0) {
+                        settingsToggleRow(
+                            title: L("React to Mac hardware"),
+                            subtitle: L("Sweat on high CPU, warn on low battery, nap when idle"),
+                            isOn: Binding(
+                                get: { macReactions },
+                                set: { newValue in
+                                    macReactions = newValue
+                                    Preferences.mascotHardwareReactions = newValue
+                                }
+                            )
+                        )
+
+                        settingsDivider
+
+                        settingsPickerRow(
+                            title: L("Idle sleep delay"),
+                            subtitle: L("Minutes before mascot takes a nap"),
+                            options: sleepIdleChoices.map { minutes in
+                                (minutes, minutes == 0 ? L("Off") : "\(minutes)m")
+                            },
+                            isSelected: { sleepIdleMinutes == $0 }
+                        ) { minutes in
+                            sleepIdleMinutes = minutes
+                            Preferences.mascotSleepIdleMinutes = minutes
+                        }
+                        .opacity(macReactions ? 1 : 0.42)
+                        .disabled(!macReactions)
+
+                        settingsDivider
+
+                        settingsToggleRow(
+                            title: L("Mascot sound effects"),
+                            subtitle: L("Subtle system sounds for jumps, reminders & Pomodoro"),
+                            isOn: Binding(
+                                get: { mascotSounds },
+                                set: { newValue in
+                                    mascotSounds = newValue
+                                    Preferences.mascotSoundsEnabled = newValue
+                                }
+                            )
+                        )
+                    }
+                }
+
+                settingsSection(title: L("Focus Mode (Pomodoro)")) {
+                    VStack(spacing: 0) {
+                        settingsPickerRow(
+                            title: L("Focus duration"),
+                            subtitle: nil,
+                            options: Preferences.pomodoroFocusChoices.map { ($0, "\($0)m") },
+                            isSelected: { focusMinutes == $0 }
+                        ) { minutes in
+                            focusMinutes = minutes
+                            Preferences.pomodoroFocusMinutes = minutes
+                        }
+
+                        settingsDivider
+
+                        settingsPickerRow(
+                            title: L("Break duration"),
+                            subtitle: nil,
+                            options: Preferences.pomodoroBreakChoices.map { ($0, "\($0)m") },
+                            isSelected: { breakMinutes == $0 }
+                        ) { minutes in
+                            breakMinutes = minutes
+                            Preferences.pomodoroBreakMinutes = minutes
+                        }
+                    }
+                }
+
+                settingsSection(title: L("Integrations")) {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(hooksConnected ? Color.antigravityMint : Color.white.opacity(0.28))
+                            .frame(width: 7, height: 7)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("Claude Code Hooks"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(.white)
+                            Text(hooksConnected
+                                 ? L("Live coding, subagents & popups active")
+                                 : L("Connect to react live to Claude Code"))
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.55))
+                        }
+
+                        Spacer()
+
+                        HooksActionButton(connected: hooksConnected) {
+                            hooksConnected = onToggleHooks()
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    // MARK: - Workspace 3: Animações
+
+    private var animationsWorkspace: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(L("Click any pose to preview on stage and on your desktop"))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.white.opacity(0.52))
+
+                poseGroupSection(title: L("Desk & Movement"), items: movementPoses)
+                poseGroupSection(title: L("Claude Code Live"), items: claudeLivePoses)
+                poseGroupSection(title: L("Reactions & Focus"), items: reactionPoses)
+            }
+            .padding(16)
+        }
+    }
+
+    private func poseGroupSection(title: String, items: [AnimationPoseItem]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(.white.opacity(0.55))
+                .padding(.horizontal, 2)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(items) { item in
+                    AnimationPoseTile(
+                        title: item.title,
+                        symbol: item.symbol,
+                        selected: previewActivity == item.activity
+                    ) {
+                        triggerPreview(item.activity)
                     }
                 }
             }
         }
-        .padding(10)
-        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.obsidianBorder, lineWidth: 0.75)
-        )
+    }
+
+    // MARK: - Helpers de Layout Settings
+
+    private func settingsSection<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(.white.opacity(0.55))
+                .padding(.horizontal, 2)
+
+            settingsGroupCard(padding: 0, content: content)
+        }
+    }
+
+    private func settingsGroupCard<Content: View>(padding: CGFloat = 11, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(padding)
+            .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(Color.obsidianBorder, lineWidth: 0.75)
+            )
+    }
+
+    private var settingsDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.06))
+            .frame(height: 1)
+            .padding(.leading, 12)
+    }
+
+    private func settingsToggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.92))
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.48))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .tint(.claudeOrange)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private func settingsPickerRow<Value: Hashable>(
+        title: String,
+        subtitle: String?,
+        options: [(value: Value, label: String)],
+        isSelected: @escaping (Value) -> Bool,
+        onSelect: @escaping (Value) -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.92))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.48))
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 3) {
+                ForEach(options, id: \.value) { option in
+                    let selected = isSelected(option.value)
+                    SegmentedPillOption(label: option.label, selected: selected) {
+                        onSelect(option.value)
+                    }
+                }
+            }
+            .padding(2.5)
+            .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.obsidianBorder.opacity(0.75), lineWidth: 0.75)
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    // MARK: - Lógica e ações
+
+    private var activePoseTitle: String {
+        switch previewActivity {
+        case .idle, .walking: return L("Walk")
+        case .sitting: return L("Sit")
+        case .hanging: return L("Hang")
+        case .parachuting: return L("Parachute")
+        case .coding: return L("Code")
+        case .thinking: return L("Think")
+        case .asking: return L("Ask")
+        case .delegating: return L("Delegate")
+        case .celebrating: return L("Rocket")
+        case .reading: return L("Reading")
+        case .focusing: return L("Focus")
+        case .sleeping: return L("Sleep")
+        case .sweating: return L("Sweat")
+        case .lowBattery: return L("Low battery")
+        case .petting: return L("Pet")
+        case .dizzy: return L("Dizzy")
+        case .angry: return L("Angry")
+        }
     }
 
     private func shortDurationLabel(_ duration: TimeInterval) -> String {
@@ -637,61 +924,17 @@ private struct MascotCustomizerView: View {
         return "\(Int(duration / 60))m"
     }
 
-    // MARK: - Hooks & Rodapé (igual ao UsagePanel)
-
-    private var hooksCard: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(hooksConnected ? Color.antigravityMint : Color.white.opacity(0.28))
-                .frame(width: 7, height: 7)
-
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(L("Claude Code Hooks"))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(.white)
-                Text(hooksConnected
-                     ? L("Live coding, subagents & popups active")
-                     : L("Connect to react live to Claude Code"))
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.52))
-            }
-
-            Spacer()
-
-            Button {
-                hooksConnected = onToggleHooks()
-            } label: {
-                Text(hooksConnected ? L("Disconnect") : L("Connect"))
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(hooksConnected ? .white.opacity(0.85) : .black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(hooksConnected ? Color.white.opacity(0.1) : Color.antigravityMint,
-                                in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(10)
-        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.obsidianBorder, lineWidth: 0.75)
-        )
+    private func syncFromPreferences() {
+        appearance = Preferences.mascotAppearance
+        stayStill = Preferences.desktopPetStayStill
+        hangDuration = Preferences.desktopPetHangDuration
+        macReactions = Preferences.mascotHardwareReactions
+        sleepIdleMinutes = Preferences.mascotSleepIdleMinutes
+        mascotSounds = Preferences.mascotSoundsEnabled
+        focusMinutes = Preferences.pomodoroFocusMinutes
+        breakMinutes = Preferences.pomodoroBreakMinutes
+        hooksConnected = ClaudeHooksInstaller.isInstalled
     }
-
-    private var statusFooter: some View {
-        HStack(spacing: 4) {
-            Text(AppInfo.displayName)
-            Text(AppInfo.signature)
-            Spacer()
-            Text(AppInfo.versionLabel)
-        }
-        .font(.system(size: 10))
-        .foregroundColor(.white.opacity(0.35))
-        .padding(.horizontal, 2)
-    }
-
-    // MARK: - Ações
 
     private func triggerPreview(_ activity: MascotActivity) {
         previewActivity = activity
@@ -726,6 +969,8 @@ private struct MascotCustomizerView: View {
                               detail: "DesktopPetOverlay.swift",
                               symbol: "doc.text",
                               accent: .sky)
+        case .focusing, .sleeping, .sweating, .petting, .dizzy, .lowBattery:
+            onPreviewPose(activity)
         }
     }
 
@@ -741,5 +986,407 @@ private struct MascotCustomizerView: View {
 
     private func resetAppearance() {
         appearance = MascotAppearance()
+    }
+}
+
+// MARK: - Subcomponentes com estado de hover consistente
+
+private struct StudioIconCircleButton: View {
+    let symbol: String
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(.white.opacity(isHovered ? 0.96 : 0.72))
+                .frame(width: 24, height: 24)
+                .background(
+                    (isHovered ? Color.white.opacity(0.14) : Color.obsidianSurface.opacity(0.85)),
+                    in: Circle()
+                )
+                .overlay(Circle().stroke(isHovered ? Color.white.opacity(0.24) : Color.obsidianBorder, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText)
+    }
+}
+
+private struct StudioSecondaryButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .medium))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(.white.opacity(isHovered ? 0.96 : 0.78))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+                isHovered ? Color.white.opacity(0.1) : Color.obsidianInset,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct StudioActionButton: View {
+    let title: String
+    let symbol: String
+    let symbolColor: Color
+    let shortcut: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(symbolColor)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.white.opacity(isHovered ? 0.96 : 0.84))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(shortcut)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.45))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.36), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                isHovered ? Color.white.opacity(0.1) : Color.obsidianInset,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct SectionTabButton: View {
+    let title: String
+    let symbol: String
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(selected ? .claudeOrange : .white.opacity(isHovered ? 0.82 : 0.55))
+                Text(title)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .foregroundColor(selected ? .white : .white.opacity(isHovered ? 0.86 : 0.6))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+                selected ? Color.white.opacity(0.12) : (isHovered ? Color.white.opacity(0.05) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(selected ? Color.obsidianBorder : Color.clear, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct AppearanceSubTabButton: View {
+    let title: String
+    let countBadge: String?
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .foregroundColor(selected ? .white : .white.opacity(isHovered ? 0.85 : 0.56))
+                    if let countBadge {
+                        Text(countBadge)
+                            .font(.system(size: 9, weight: .medium, design: .rounded))
+                            .foregroundColor(selected ? .claudeOrange : .white.opacity(0.4))
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(
+                                (selected ? Color.claudeOrange.opacity(0.16) : Color.white.opacity(0.06)),
+                                in: Capsule()
+                            )
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 2)
+
+                Rectangle()
+                    .fill(selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.18) : Color.clear))
+                    .frame(height: 2)
+                    .clipShape(Capsule())
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct ColorSwatchButton: View {
+    let color: Color
+    let size: CGFloat
+    let selected: Bool
+    let helpText: String?
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+                .overlay(
+                    Circle()
+                        .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+                .overlay(
+                    Circle()
+                        .stroke(selected ? Color.white : (isHovered ? Color.white.opacity(0.45) : Color.clear),
+                                lineWidth: selected ? 2 : 1.25)
+                        .padding(-3.5)
+                )
+                .shadow(color: color.opacity(selected ? 0.45 : 0), radius: 5, y: 1)
+                .scaleEffect((isHovered && !Preferences.reduceMotion) ? 1.08 : 1.0)
+                .animation(Preferences.reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText ?? "")
+    }
+}
+
+private struct PresetChipButton: View {
+    let preset: MascotPreset
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                HStack(spacing: -4) {
+                    Circle()
+                        .fill(preset.appearance.bodyColor.color)
+                        .frame(width: 10, height: 10)
+                    Circle()
+                        .fill(preset.appearance.hatColor.color)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 1))
+                }
+
+                Text(preset.title)
+                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                    .foregroundColor(selected ? .white : .white.opacity(isHovered ? 0.94 : 0.78))
+                    .lineLimit(1)
+
+                Spacer(minLength: 2)
+
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.claudeOrange)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .background(
+                selected ? Color.claudeOrange.opacity(0.15) : (isHovered ? Color.white.opacity(0.08) : Color.white.opacity(0.04)),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder),
+                            lineWidth: selected ? 1.1 : 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct WardrobeTileButton: View {
+    let title: String
+    let selected: Bool
+    let sample: MascotAppearance
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 5) {
+                    PixelMascotSprite(
+                        appearance: sample,
+                        activity: .idle,
+                        facingLeft: false,
+                        pixel: 1.05,
+                        animated: false
+                    )
+                    .frame(height: 30)
+
+                    Text(title)
+                        .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                        .foregroundColor(selected ? .white : .white.opacity(isHovered ? 0.92 : 0.72))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 4)
+
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.claudeOrange)
+                        .padding(4)
+                }
+            }
+            .background(
+                selected ? Color.claudeOrange.opacity(0.16) : (isHovered ? Color.white.opacity(0.08) : Color.obsidianInset),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder),
+                            lineWidth: selected ? 1.25 : 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct SegmentedPillOption: View {
+    let label: String
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 9.5, weight: selected ? .semibold : .medium, design: .rounded))
+                .foregroundColor(selected ? .black : .white.opacity(isHovered ? 0.92 : 0.72))
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.08) : Color.clear),
+                    in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct HooksActionButton: View {
+    let connected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(connected ? L("Disconnect") : L("Connect"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(connected ? .white.opacity(isHovered ? 0.98 : 0.85) : .black)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5.5)
+                .background(
+                    connected ? (isHovered ? Color.white.opacity(0.16) : Color.white.opacity(0.1))
+                              : (isHovered ? Color.antigravityMint.opacity(0.88) : Color.antigravityMint),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct AnimationPoseTile: View {
+    let title: String
+    let symbol: String
+    let selected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(selected ? .claudeOrange : .white.opacity(isHovered ? 0.9 : 0.62))
+                    .frame(width: 14)
+
+                Text(title)
+                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                    .foregroundColor(selected ? .white : .white.opacity(isHovered ? 0.94 : 0.78))
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7.5)
+            .background(
+                selected ? Color.claudeOrange.opacity(0.16) : (isHovered ? Color.white.opacity(0.08) : Color.obsidianInset),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder),
+                            lineWidth: selected ? 1.1 : 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

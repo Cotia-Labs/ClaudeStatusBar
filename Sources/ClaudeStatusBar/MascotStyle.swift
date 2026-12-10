@@ -315,6 +315,12 @@ enum MascotActivity: Equatable, Sendable {
     case hanging
     case sitting
     case angry
+    case sweating
+    case lowBattery
+    case sleeping
+    case petting
+    case dizzy
+    case focusing
 }
 
 /// Visual dos mini-robôs subagentes (inspirados nas referências pixel art CRT).
@@ -403,6 +409,12 @@ struct PixelMascotSprite: View {
                 || activity == .hanging
                 || activity == .sitting
                 || activity == .angry
+                || activity == .sweating
+                || activity == .lowBattery
+                || activity == .sleeping
+                || activity == .petting
+                || activity == .dizzy
+                || activity == .focusing
             let isInVehicle = (appearance.extra == .raceCar || appearance.extra == .vikingBoat) && !hidesVehicle
 
             if activity == .parachuting {
@@ -467,6 +479,18 @@ struct PixelMascotSprite: View {
             return (phase % 8 < 4) ? 0 : -0.35
         case .angry:
             return (tick % 2 == 0) ? -1.2 : 0.2
+        case .sweating:
+            return (tick % 2 == 0) ? -0.4 : 0.2
+        case .lowBattery:
+            return (phase % 12 < 6) ? 0.5 : 0.2
+        case .sleeping:
+            return (phase % 16 < 8) ? 0.6 : 0.2
+        case .petting:
+            return (tick % 4 < 2) ? -0.8 : 0
+        case .dizzy:
+            return CGFloat(sin(Double(tick) * 0.9) * 0.7)
+        case .focusing:
+            return (phase == 16) ? -0.25 : 0
         case .celebrating:
             return (tick % 4 < 2) ? -1.1 : 0
         case .thinking:
@@ -538,6 +562,24 @@ struct PixelMascotSprite: View {
             let shake = tick % 2
             px(bx - 2, by + 1 + shake, 2, 2, armColor, true)
             px(bx + 12, by + 2 - shake, 2, 2, armColor, true)
+        case .sweating:
+            let fan = tick % 2
+            px(bx - 2, by + 4, 2, 2, armColor, true)
+            px(bx + 12, by + 2 + fan, 2, 2, armColor, true)
+        case .lowBattery, .sleeping:
+            px(bx - 2, by + 5, 2, 2, armColor, true)
+            px(bx + 12, by + 5, 2, 2, armColor, true)
+        case .petting:
+            let cheer = tick % 2
+            px(bx - 2, by + 2 + cheer, 2, 2, armColor, true)
+            px(bx + 12, by + 2 + cheer, 2, 2, armColor, true)
+        case .dizzy:
+            let wave = tick % 2
+            px(bx - 2, by + 2 + wave, 2, 2, armColor, true)
+            px(bx + 12, by + 4 - wave, 2, 2, armColor, true)
+        case .focusing:
+            px(bx - 2, by + 4, 2, 2, armColor, true)
+            px(bx + 12, by + 4, 2, 2, armColor, true)
         default:
             if appearance.extra == .heart || appearance.extra == .lasso {
                 px(bx - 2, by + 4, 2, 2, armColor, true)
@@ -634,6 +676,69 @@ struct PixelMascotSprite: View {
             let flush = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255).opacity(0.8)
             px(bx + 1, by + 5, 2, 1, flush, true)
             px(bx + 9, by + 5, 2, 1, flush, true)
+            return
+        }
+
+        if activity == .sleeping {
+            px(bx + 2, by + 4, 2, 1, eye, true)
+            px(bx + 8, by + 4, 2, 1, eye, true)
+            let blush = Color(red: 235 / 255, green: 100 / 255, blue: 92 / 255).opacity(0.6)
+            px(bx + 1, by + 5, 2, 1, blush, true)
+            px(bx + 9, by + 5, 2, 1, blush, true)
+            return
+        }
+
+        if activity == .lowBattery {
+            px(bx + 2, by + 3, 2, 1, eye, true)
+            px(bx + 2, by + 4, 1, 1, eye.opacity(0.75), true)
+            px(bx + 8, by + 3, 2, 1, eye, true)
+            px(bx + 9, by + 4, 1, 1, eye.opacity(0.75), true)
+            return
+        }
+
+        if activity == .petting && appearance.eyewear == .none {
+            px(bx + 2, by + 3, 1, 1, eye, true)
+            px(bx + 3, by + 2, 1, 1, eye, true)
+            px(bx + 4, by + 3, 1, 1, eye, true)
+            px(bx + 8, by + 3, 1, 1, eye, true)
+            px(bx + 9, by + 2, 1, 1, eye, true)
+            px(bx + 10, by + 3, 1, 1, eye, true)
+            let blush = Color(red: 244 / 255, green: 114 / 255, blue: 182 / 255).opacity(0.8)
+            px(bx + 1, by + 5, 2, 1, blush, true)
+            px(bx + 9, by + 5, 2, 1, blush, true)
+            return
+        }
+
+        if activity == .dizzy {
+            if tick % 2 == 0 {
+                px(bx + 2, by + 2, 1, 1, eye, true)
+                px(bx + 4, by + 2, 1, 1, eye, true)
+                px(bx + 3, by + 3, 1, 1, eye, true)
+                px(bx + 2, by + 4, 1, 1, eye, true)
+                px(bx + 4, by + 4, 1, 1, eye, true)
+                px(bx + 8, by + 2, 1, 1, eye, true)
+                px(bx + 10, by + 2, 1, 1, eye, true)
+                px(bx + 9, by + 3, 1, 1, eye, true)
+                px(bx + 8, by + 4, 1, 1, eye, true)
+                px(bx + 10, by + 4, 1, 1, eye, true)
+            } else {
+                px(bx + 2, by + 2, 2, 1, eye, true)
+                px(bx + 3, by + 3, 2, 1, eye, true)
+                px(bx + 8, by + 3, 2, 1, eye, true)
+                px(bx + 9, by + 2, 2, 1, eye, true)
+            }
+            return
+        }
+
+        if activity == .sweating {
+            px(bx + 2, by + 2, 2, 2, eye, true)
+            px(bx + 8, by + 2, 2, 2, eye, true)
+            return
+        }
+
+        if activity == .focusing {
+            px(bx + 2, by + 2, 2, 2, eye, true)
+            px(bx + 8, by + 2, 2, 2, eye, true)
             return
         }
 
@@ -957,7 +1062,16 @@ struct PixelMascotSprite: View {
         let accent = appearance.hatColor.color
         let accentShade = appearance.hatColor.shade
 
-        let hidesProps = activity == .parachuting || activity == .hanging || activity == .sitting || activity == .angry
+        let hidesProps = activity == .parachuting
+            || activity == .hanging
+            || activity == .sitting
+            || activity == .angry
+            || activity == .sweating
+            || activity == .lowBattery
+            || activity == .sleeping
+            || activity == .petting
+            || activity == .dizzy
+            || activity == .focusing
 
         switch appearance.extra {
         case .none, .cape, .backpack:
@@ -1246,6 +1360,72 @@ struct PixelMascotSprite: View {
             let drift = tick % 3
             px(bx + 2, by - 3 - drift, 2, 1, steam, false)
             px(bx + 8, by - 4 - ((drift + 1) % 3), 2, 1, steam, false)
+
+        case .sweating:
+            // Gotinhas de suor azul ciano + mini leque abanando
+            let drop = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
+            let fall = tick % 3
+            px(bx + 1, by + 1 + fall, 1, 2, drop, false)
+            px(bx + 10, by + ((fall + 1) % 3), 1, 2, drop, false)
+            let fanPaper = Color.white.opacity(0.92)
+            let fanStick = Color(red: 148 / 255, green: 163 / 255, blue: 184 / 255)
+            let tilt = tick % 2
+            px(bx + 14, by + 3, 1, 2, fanStick, true)
+            px(bx + 13, by + tilt, 4, 3, fanPaper, true)
+
+        case .lowBattery:
+            // Bateria vermelha crítica piscando
+            let red = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
+            let frame = Color.white.opacity(0.85)
+            let bxPos = bx + 14
+            let byPos = by + 2
+            px(bxPos, byPos, 6, 4, frame, true)
+            px(bxPos + 6, byPos + 1, 1, 2, frame, true)
+            px(bxPos + 1, byPos + 1, 4, 2, Color.black.opacity(0.8), true)
+            if tick % 4 < 2 {
+                px(bxPos + 1, byPos + 1, 1, 2, red, true)
+            }
+
+        case .sleeping:
+            // Letras "Zzz" subindo devagar
+            let zColor = Color(red: 147 / 255, green: 197 / 255, blue: 253 / 255)
+            let drift = tick % 4
+            let zx = bx + 13
+            let zy = by - 1 - drift
+            px(zx, zy, 3, 1, zColor.opacity(0.95), false)
+            px(zx + 1, zy + 1, 1, 1, zColor.opacity(0.95), false)
+            px(zx, zy + 2, 3, 1, zColor.opacity(0.95), false)
+            if tick % 6 < 4 {
+                px(zx + 4, zy - 4, 2, 1, zColor.opacity(0.65), false)
+                px(zx + 4, zy - 2, 2, 1, zColor.opacity(0.65), false)
+            }
+
+        case .petting:
+            // Coração vermelho saltando feliz acima da cabeça
+            let red = Color(red: 244 / 255, green: 63 / 255, blue: 94 / 255)
+            let rise = tick % 3
+            let hx = bx + 4
+            let hy = by - 7 - rise
+            px(hx, hy, 2, 1, red, false)
+            px(hx + 3, hy, 2, 1, red, false)
+            px(hx, hy + 1, 5, 2, red, false)
+            px(hx + 1, hy + 3, 3, 1, red, false)
+            px(hx + 2, hy + 4, 1, 1, red, false)
+
+        case .dizzy:
+            // Estrelinhas amarelas girando ao redor da cabeça
+            let star = Color(red: 250 / 255, green: 204 / 255, blue: 21 / 255)
+            let orbit = tick % 4
+            let positions = [0, 4, 9, 5]
+            let sxA = bx + 1 + positions[orbit]
+            let sxB = bx + 1 + positions[(orbit + 2) % 4]
+            px(sxA, by - 4, 2, 2, star, false)
+            px(sxB, by - 6, 2, 1, Color.white.opacity(0.9), false)
+
+        case .focusing:
+            // Pontinho de foco Pomodoro brilhando ao lado
+            let glow = tick % 4 < 2 ? Color.claudeOrange : Color.memoryAmber
+            px(bx + 14, by + 1, 2, 2, glow, true)
 
         case .idle, .walking, .parachuting, .hanging, .sitting:
             break

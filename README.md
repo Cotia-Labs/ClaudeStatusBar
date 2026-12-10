@@ -142,15 +142,30 @@ O suporte ao **Google Antigravity** (menu → **Mostrar Google Antigravity**) l�
 as cotas pelo comando oficial `agy usage --json` do Antigravity CLI,
 reaproveitando o login local.
 
-**Mascote na tela & Estúdio do Mascote** (menu → **Mascote na tela** /
+**Dock lateral multi-monitor e métricas completas do MacBook**: o dock lateral
+suporta as **4 bordas da tela** (esquerda, direita, topo e base), pode ser
+**arrastado entre monitores** pela alça e exibe no painel/callout as métricas
+ao vivo do Mac: memória RAM (ativa, residente, compactada, swap e pressão),
+CPU (total, usuário, sistema e load average), térmico, bateria/energia,
+**velocidade de rede (`↓ / ↑`)**, **Top 3 processos** por CPU e **Burn Rate**
+estimado de consumo das sessões de IA (`~%/h`).
+
+**Mascote na tela, Estúdio, Pomodoro & Lembretes 2.0** (menu → **Mascote na tela** /
 **Personalizar mascote…**): o mascote em pixel art passeia pela base da tela,
-abre paraquedas ao ser solto no ar e pode ser conectado aos **Hooks do Claude
-Code** (menu → **Conectar hooks do Claude Code**) para mostrar ao vivo quando o
-Claude está codando (café + laptop), pensando, perguntando (balão popup),
-invocando subagentes (mini-robôs CRT caindo de paraquedas) ou comemorando
-(foguete). No **Estúdio**, personalize entre 10 cores, 15 chapéus, 8 óculos,
-14 extras/veículos (Skate, Carro F1, Barco Viking, Jaleco, Capa e mais) e
-10 estilos prontos.
+**senta no status dock** quando o dock está na base ou nas laterais (e fica
+**bravo** se você o derrubar!), **pendura-se no topo da tela** com contagem
+regressiva e paraquedas parametrizáveis, e reage ao **hardware e cursor do Mac**
+(**suando** em CPU >= 80% ou térmico alto, **bateria baixa** em <= 15%,
+**dormindo `Zzz`** por inatividade, **carinho com corações** ao passar o
+cursor devagar e **tonto** ao chacoalhar rápido), além de efeitos sonoros
+opcionais. Conectado aos **Hooks do Claude Code** (menu → **Conectar hooks do
+Claude Code**), mostra ao vivo quando o Claude está codando (café + laptop),
+pensando, perguntando (balão popup), invocando subagentes (mini-robôs CRT
+caindo de paraquedas) ou comemorando (foguete). Inclui também **Modo Foco
+(Pomodoro)** com timer flutuante e **Lembretes recorrentes** com barra rápida
+global (**`⌥⌘R`**). No **Estúdio**, personalize entre 10 cores, 15 chapéus,
+8 óculos, 14 extras/veículos (Skate, Carro F1, Barco Viking, Jaleco, Capa e
+mais) e 10 estilos prontos.
 
 <p align="center">
   <img src="docs/notch.png" width="460" alt="A faixa no notch fechada, só com o mascote e 24%, e aberta, com a sessão em barras, o reset e a semana">
@@ -236,9 +251,11 @@ variável, o app é empacotado sem auto-update de propósito.
   [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage),
   reaproveitando o login local do Antigravity (opcional; liga sozinho quando
   `agy` está instalado).
-- **Memória RAM do Mac:** leitura local via `host_statistics64` (fórmula do
-  Monitor de Atividade: App + Residente + Compactada) e pressão do kernel via
-  `sysctl`, sem processos externos.
+- **Métricas do MacBook:** memória RAM via `host_statistics64` e pressão via
+  `sysctl`, CPU (`host_processor_info` delta usuário/sistema + `getloadavg`),
+  estado térmico (`ProcessInfo.thermalState`), bateria via `IOKit`
+  (`IOPSCopyPowerSourcesInfo`), tráfego de rede via `getifaddrs` (`AF_LINK`) e
+  top 3 processos via `/bin/ps`.
 - **Status da plataforma:** `status.anthropic.com/api/v2/summary.json`.
 
 O endpoint separa os pedidos por `User-Agent`: qualquer coisa que não pareça
@@ -263,11 +280,14 @@ Intervalos disponíveis: 1 / 5 / 15 / 30 min (padrão 5 min).
 | `DesignSystem.swift` | Paleta por serviço, `DotMatrixBackground`, `CircularRingGauge`, `TactileProgressBar`, `ClaudeMascot` e `AntigravityIcon` animados |
 | `MascotStyle.swift` | Sprite pixel art modular em camadas, 10 cores, 15 chapéus, 8 óculos, 14 extras/veículos e mini-robôs subagentes |
 | `ClaudeActivityBridge.swift` | Ponte `--hook <Evento>` via `DistributedNotificationCenter`, `ClaudeActivityMonitor` e instalador seguro em `~/.claude/settings.json` |
-| `DesktopPetOverlay.swift` | Mascote caminhando na tela, física de paraquedas, balão popup e pool de janelas de subagentes |
-| `MascotCustomizerWindow.swift` | Estúdio do Mascote em UI obsidian com palco ao vivo, pré-visualizações e conexão com hooks |
+| `DesktopPetOverlay.swift` | Mascote caminhando na tela, interação com o dock (sentar / derrubar / bravo), topo com paraquedas, reações a hardware/cursor, balão popup e pool de subagentes |
+| `MascotCustomizerWindow.swift` | Estúdio do Mascote em UI obsidian com palco ao vivo, pré-visualizações de estados, toggles e conexão com hooks |
+| `MascotReminders.swift` | Loja e janela de lembretes parametrizados e recorrentes com perguntas proativas e recompensa |
+| `MascotSounds.swift` | Efeitos sonoros opcionais do mascote via `NSSound` |
+| `QuickAddAndPomodoro.swift` | Timer Pomodoro integrado, barra flutuante global de lembrete rápido e atalho `⌥⌘R` via Carbon |
 | `NotchOverlay.swift` | Live Activity no notch com orelha de memória, anéis duplos e barra tátil de RAM |
-| `SideDockOverlay.swift` | Dock lateral direito com curvas côncavas, card flutuante no hover e alça arrastável |
-| `MemoryMonitor.swift` | Leitura local de memória RAM via `host_statistics64` e pressão do kernel |
+| `SideDockOverlay.swift` | Dock multi-borda/multi-monitor com curvas côncavas, card flutuante no hover e alça arrastável |
+| `MemoryMonitor.swift` | Telemetria local do MacBook (RAM, CPU, load, térmico, bateria, rede e top processos) |
 | `AntigravityFetcher.swift` | Leitura de cotas do Google Antigravity via `agy usage --json` |
 | `MenuBarGauge.swift` | Anel animado desenhado na barra de menus |
 | `UsagePanel.swift` | Popover SwiftUI escuro fosco com cards por serviço e countdown |

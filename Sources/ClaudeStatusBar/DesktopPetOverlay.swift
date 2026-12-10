@@ -26,9 +26,12 @@ final class DesktopPetOverlay {
 
     private let monitor: ClaudeActivityMonitor
     private let reminders: MascotReminderStore
+    private let memory: MemoryMonitor
+    private let pomodoro: PomodoroManager
     private let dockAnchorProvider: () -> SideDockAnchor?
     private let onOpenCustomizer: () -> Void
     private let onOpenReminders: () -> Void
+    private let onQuickReminder: () -> Void
     private let onToggleHooks: () -> Void
     private let onHidePet: () -> Void
 
@@ -39,6 +42,8 @@ final class DesktopPetOverlay {
     private var mouseMonitors: [Any] = []
     private var hoverOpenWork: DispatchWorkItem?
     private var hoverCloseWork: DispatchWorkItem?
+    private var recentCursorPoints: [(date: Date, x: CGFloat)] = []
+    private var lastPetFeedback = Date.distantPast
     private var cancellables: Set<AnyCancellable> = []
 
     // Estado físico do mascote principal e tela ativa
@@ -62,6 +67,10 @@ final class DesktopPetOverlay {
     private var fallVelocity: CGFloat = 0
     private var angryUntil: Date?
     private var draggedOffDock = false
+    private var dizzyUntil: Date?
+    private var pettingUntil: Date?
+    private var reactionTestUntil: Date?
+    private var reactionTestActivity: MascotActivity?
     private var celebrationUntil: Date?
     private var isDragging = false
 
@@ -70,16 +79,22 @@ final class DesktopPetOverlay {
 
     init(monitor: ClaudeActivityMonitor,
          reminders: MascotReminderStore,
+         memory: MemoryMonitor,
+         pomodoro: PomodoroManager,
          dockAnchorProvider: @escaping () -> SideDockAnchor?,
          onOpenCustomizer: @escaping () -> Void,
          onOpenReminders: @escaping () -> Void,
+         onQuickReminder: @escaping () -> Void,
          onToggleHooks: @escaping () -> Void,
          onHidePet: @escaping () -> Void) {
         self.monitor = monitor
         self.reminders = reminders
+        self.memory = memory
+        self.pomodoro = pomodoro
         self.dockAnchorProvider = dockAnchorProvider
         self.onOpenCustomizer = onOpenCustomizer
         self.onOpenReminders = onOpenReminders
+        self.onQuickReminder = onQuickReminder
         self.onToggleHooks = onToggleHooks
         self.onHidePet = onHidePet
 
@@ -132,6 +147,13 @@ final class DesktopPetOverlay {
             .sink { [weak self] _ in
                 guard let self, self.state.isHoveringTasks, self.reminders.pendingReminders.isEmpty else { return }
                 self.cancelHoverNow()
+            }
+            .store(in: &cancellables)
+
+        pomodoro.$phase
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.syncPanelFrame()
             }
             .store(in: &cancellables)
     }
@@ -386,6 +408,7 @@ final class DesktopPetOverlay {
         panel = panel ?? makePanel()
 
         if animated && sameScreen {
+            MascotSoundEffect.play(.jump)
             jumpState = (
                 startX: mascotCenterX,
                 startY: mascotBaseY,
@@ -468,6 +491,7 @@ final class DesktopPetOverlay {
         cancelHoverNow()
         celebrationUntil = nil
         clearDockSitAndAngry()
+        MascotSoundEffect.play(.angry)
         angryUntil = Date().addingTimeInterval(duration)
         state.overrideActivity = .angry
         let lines = [
@@ -480,6 +504,14 @@ final class DesktopPetOverlay {
         syncPanelFrame()
     }
 
+    func previewPose(_ activity: MascotActivity, duration: TimeInterval = 3.5) {
+        cancelHoverNow()
+        reactionTestActivity = activity
+        reactionTestUntil = Date().addingTimeInterval(duration)
+        state.overrideActivity = activity
+        syncPanelFrame()
+    }
+
     private func clearDockSitAndAngry() {
         isSittingOnDock = false
         sitUntil = nil
@@ -489,6 +521,10 @@ final class DesktopPetOverlay {
         isFallingAngry = false
         fallVelocity = 0
         angryUntil = nil
+        dizzyUntil = nil
+        pettingUntil = nil
+        reactionTestUntil = nil
+        reactionTestActivity = nil
         draggedOffDock = false
         state.angryMessage = nil
     }
@@ -521,6 +557,15 @@ final class DesktopPetOverlay {
 
     private func handleMouseMoved() {
         guard panel?.isVisible == true, !isDragging, !isParachuting else { return }
+        let point = NSEvent.mouseLocation
+        let inSprite = spriteHitRect().contains(point)
+
+        if inSprite && !isHanging && !isFallingAngry {
+            detectCursorPetOrDizzy(point: point)
+        } else if !inSprite {
+            recentCursorPoints.removeAll()
+        }
+
         let hasEligibleTasks = !reminders.pendingReminders.isEmpty
             && monitor.activePopup == nil
             && reminders.activePrompt == nil
@@ -530,8 +575,6 @@ final class DesktopPetOverlay {
             return
         }
 
-        let point = NSEvent.mouseLocation
-        let inSprite = spriteHitRect().contains(point)
         let inCard = state.isHoveringTasks && (panel?.frame.insetBy(dx: -4, dy: -6).contains(point) == true)
 
         if inSprite || inCard {
@@ -568,6 +611,42 @@ final class DesktopPetOverlay {
             }
             hoverCloseWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverCloseDelay, execute: work)
+        }
+    }
+
+    private func detectCursorPetOrDizzy(point: NSPoint) {
+        let now = Date()
+        recentCursorPoints.append((now, point.x))
+        recentCursorPoints.removeAll { now.timeIntervalSince($0.date) > 0.85 }
+        guard recentCursorPoints.count >= 6 else { return }
+
+        var reversals = 0
+        var lastDelta: CGFloat = 0
+        var travel: CGFloat = 0
+        for i in 1..<recentCursorPoints.count {
+            let dx = recentCursorPoints[i].x - recentCursorPoints[i - 1].x
+            travel += abs(dx)
+            if abs(dx) >= 2.5 {
+                if (lastDelta > 0 && dx < 0) || (lastDelta < 0 && dx > 0) {
+                    reversals += 1
+                }
+                lastDelta = dx
+            }
+        }
+
+        if reversals >= 4 && travel > 110 && dizzyUntil == nil {
+            recentCursorPoints.removeAll()
+            dizzyUntil = now.addingTimeInterval(2.6)
+            state.overrideActivity = .dizzy
+            return
+        }
+
+        if reversals >= 2 && travel >= 28 && travel <= 95 && now.timeIntervalSince(lastPetFeedback) > 5.0 {
+            recentCursorPoints.removeAll()
+            lastPetFeedback = now
+            pettingUntil = now.addingTimeInterval(2.2)
+            state.overrideActivity = .petting
+            MascotSoundEffect.play(.pet)
         }
     }
 
@@ -741,11 +820,62 @@ final class DesktopPetOverlay {
             state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
         }
 
+        if let until = dizzyUntil {
+            if Date() < until {
+                if state.overrideActivity != .dizzy {
+                    state.overrideActivity = .dizzy
+                }
+                return
+            }
+            dizzyUntil = nil
+            state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
+        }
+
+        if let until = pettingUntil {
+            if Date() < until {
+                if state.overrideActivity != .petting {
+                    state.overrideActivity = .petting
+                }
+                return
+            }
+            pettingUntil = nil
+            state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
+        }
+
+        if let until = reactionTestUntil, let testPose = reactionTestActivity {
+            if Date() < until {
+                if state.overrideActivity != testPose {
+                    state.overrideActivity = testPose
+                }
+                return
+            }
+            reactionTestUntil = nil
+            reactionTestActivity = nil
+            state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
+        }
+
         if state.isHoveringTasks {
             if monitor.activity == .walking {
                 state.overrideActivity = .idle
             }
             return
+        }
+
+        if pomodoro.isActive && monitor.activity == .walking {
+            let targetPose: MascotActivity = pomodoro.phase == .focus ? .focusing : .idle
+            if state.overrideActivity != targetPose {
+                state.overrideActivity = targetPose
+            }
+            return
+        }
+
+        if Preferences.mascotHardwareReactions && monitor.activity == .walking {
+            if let reaction = hardwareReaction() {
+                if state.overrideActivity != reaction {
+                    state.overrideActivity = reaction
+                }
+                return
+            }
         }
 
         if Preferences.desktopPetStayStill || Preferences.reduceMotion {
@@ -814,6 +944,23 @@ final class DesktopPetOverlay {
         syncPanelFrame()
     }
 
+    private func hardwareReaction() -> MascotActivity? {
+        if Preferences.mascotSleepIdleMinutes > 0 {
+            let idleThreshold = TimeInterval(Preferences.mascotSleepIdleMinutes * 60)
+            let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            if idleSeconds >= idleThreshold {
+                return .sleeping
+            }
+        }
+        if memory.thermal == .serious || memory.thermal == .critical || (memory.cpu?.percent ?? 0) >= 80 {
+            return .sweating
+        }
+        if let battery = memory.battery, !battery.isPluggedIn && battery.percent <= 15 {
+            return .lowBattery
+        }
+        return nil
+    }
+
     private func syncPanelFrame() {
         guard let panel else { return }
         let size: NSSize
@@ -824,7 +971,8 @@ final class DesktopPetOverlay {
         } else if monitor.statusInfo != nil
             || state.dragTargetLabel != nil
             || state.hangCountdown != nil
-            || state.angryMessage != nil {
+            || state.angryMessage != nil
+            || pomodoro.isActive {
             size = Self.statusSize
         } else {
             size = Self.compactSize
@@ -956,6 +1104,7 @@ final class DesktopPetOverlay {
 
         let rootView = DesktopPetView(monitor: monitor,
                                       reminders: reminders,
+                                      pomodoro: pomodoro,
                                       state: state,
                                       onDropNow: { [weak self] in self?.releaseFromTopWithParachute() },
                                       onOpenReminders: onOpenReminders)
@@ -1205,6 +1354,13 @@ final class DesktopPetOverlay {
         let target = PetMenuTarget(
             onOpenCustomizer: onOpenCustomizer,
             onOpenReminders: onOpenReminders,
+            onQuickReminder: onQuickReminder,
+            onPomodoroFocus: { [weak self] in self?.pomodoro.startFocus() },
+            onPomodoroBreak: { [weak self] in self?.pomodoro.startBreak() },
+            onPomodoroPause: { [weak self] in self?.pomodoro.togglePause() },
+            onPomodoroStop: { [weak self] in self?.pomodoro.stop() },
+            onToggleSounds: { Preferences.mascotSoundsEnabled.toggle() },
+            onToggleHardwareReactions: { Preferences.mascotHardwareReactions.toggle() },
             onToggleHooks: onToggleHooks,
             onHidePet: onHidePet,
             onMoveToScreen: { [weak self] screen in self?.moveToScreen(screen) },
@@ -1227,6 +1383,10 @@ final class DesktopPetOverlay {
                 }
             },
             onDemoAngry: { [weak self] in self?.triggerAngryReaction() },
+            onDemoSweat: { [weak self] in self?.previewPose(.sweating) },
+            onDemoSleep: { [weak self] in self?.previewPose(.sleeping) },
+            onDemoDizzy: { [weak self] in self?.previewPose(.dizzy) },
+            onDemoPetting: { [weak self] in MascotSoundEffect.play(.pet); self?.previewPose(.petting) },
             onDemoHangCountdown: { [weak self] in self?.hangAtTop(countdownNow: true) },
             onDemoCoding: { [weak self] in self?.monitor.demoCoding() },
             onDemoQuestion: { [weak self] in self?.monitor.demoQuestion() },
@@ -1248,12 +1408,65 @@ final class DesktopPetOverlay {
         remindersItem.target = target
         menu.addItem(remindersItem)
 
+        let quickItem = NSMenuItem(title: L("Quick reminder… (⌥⌘R)"),
+                                     action: #selector(PetMenuTarget.quickReminder),
+                                     keyEquivalent: "")
+        quickItem.target = target
+        menu.addItem(quickItem)
+
+        let focusParent = NSMenuItem(
+            title: pomodoro.isActive
+                ? L("Focus mode (%@)", pomodoro.formattedRemaining)
+                : L("Focus mode (Pomodoro)"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let focusMenu = NSMenu()
+        let startFocus = NSMenuItem(title: L("Start focus (%d min)", Preferences.pomodoroFocusMinutes),
+                                    action: #selector(PetMenuTarget.pomodoroFocus),
+                                    keyEquivalent: "")
+        startFocus.target = target
+        focusMenu.addItem(startFocus)
+        let startBreak = NSMenuItem(title: L("Start break (%d min)", Preferences.pomodoroBreakMinutes),
+                                    action: #selector(PetMenuTarget.pomodoroBreak),
+                                    keyEquivalent: "")
+        startBreak.target = target
+        focusMenu.addItem(startBreak)
+        if pomodoro.isActive {
+            let pauseItem = NSMenuItem(title: pomodoro.isPaused ? L("Resume") : L("Pause"),
+                                       action: #selector(PetMenuTarget.pomodoroPause),
+                                       keyEquivalent: "")
+            pauseItem.target = target
+            focusMenu.addItem(pauseItem)
+            let stopItem = NSMenuItem(title: L("Stop"),
+                                      action: #selector(PetMenuTarget.pomodoroStop),
+                                      keyEquivalent: "")
+            stopItem.target = target
+            focusMenu.addItem(stopItem)
+        }
+        focusParent.submenu = focusMenu
+        menu.addItem(focusParent)
+
         let stayStillItem = NSMenuItem(title: L("Stay still"),
                                        action: #selector(PetMenuTarget.toggleStayStill),
                                        keyEquivalent: "")
         stayStillItem.target = target
         stayStillItem.state = Preferences.desktopPetStayStill ? .on : .off
         menu.addItem(stayStillItem)
+
+        let hwItem = NSMenuItem(title: L("React to Mac hardware"),
+                                action: #selector(PetMenuTarget.toggleHardwareReactions),
+                                keyEquivalent: "")
+        hwItem.target = target
+        hwItem.state = Preferences.mascotHardwareReactions ? .on : .off
+        menu.addItem(hwItem)
+
+        let soundItem = NSMenuItem(title: L("Mascot sounds"),
+                                   action: #selector(PetMenuTarget.toggleSounds),
+                                   keyEquivalent: "")
+        soundItem.target = target
+        soundItem.state = Preferences.mascotSoundsEnabled ? .on : .off
+        menu.addItem(soundItem)
 
         let hangTitle = isHanging ? L("Drop with parachute now") : L("Hang at top")
         let hangItem = NSMenuItem(title: hangTitle,
@@ -1330,6 +1543,10 @@ final class DesktopPetOverlay {
             (L("Hang + countdown"), #selector(PetMenuTarget.demoHangCountdown)),
             (L("Sit on status dock"), #selector(PetMenuTarget.toggleSitDock)),
             (L("Angry reaction"), #selector(PetMenuTarget.demoAngry)),
+            (L("Sweating"), #selector(PetMenuTarget.demoSweat)),
+            (L("Sleeping"), #selector(PetMenuTarget.demoSleep)),
+            (L("Petting"), #selector(PetMenuTarget.demoPetting)),
+            (L("Dizzy"), #selector(PetMenuTarget.demoDizzy)),
             (L("Walk / Idle"), #selector(PetMenuTarget.demoIdle))
         ]
         for (title, sel) in demos {
@@ -1367,6 +1584,13 @@ private final class PetMenuTarget: NSObject {
 
     let onOpenCustomizer: () -> Void
     let onOpenReminders: () -> Void
+    let onQuickReminder: () -> Void
+    let onPomodoroFocus: () -> Void
+    let onPomodoroBreak: () -> Void
+    let onPomodoroPause: () -> Void
+    let onPomodoroStop: () -> Void
+    let onToggleSounds: () -> Void
+    let onToggleHardwareReactions: () -> Void
     let onToggleHooks: () -> Void
     let onHidePet: () -> Void
     let onMoveToScreen: (NSScreen) -> Void
@@ -1375,6 +1599,10 @@ private final class PetMenuTarget: NSObject {
     let onSetHangDuration: (TimeInterval) -> Void
     let onToggleSitDock: () -> Void
     let onDemoAngry: () -> Void
+    let onDemoSweat: () -> Void
+    let onDemoSleep: () -> Void
+    let onDemoDizzy: () -> Void
+    let onDemoPetting: () -> Void
     let onDemoHangCountdown: () -> Void
     let onDemoCoding: () -> Void
     let onDemoQuestion: () -> Void
@@ -1385,6 +1613,13 @@ private final class PetMenuTarget: NSObject {
 
     init(onOpenCustomizer: @escaping () -> Void,
          onOpenReminders: @escaping () -> Void,
+         onQuickReminder: @escaping () -> Void,
+         onPomodoroFocus: @escaping () -> Void,
+         onPomodoroBreak: @escaping () -> Void,
+         onPomodoroPause: @escaping () -> Void,
+         onPomodoroStop: @escaping () -> Void,
+         onToggleSounds: @escaping () -> Void,
+         onToggleHardwareReactions: @escaping () -> Void,
          onToggleHooks: @escaping () -> Void,
          onHidePet: @escaping () -> Void,
          onMoveToScreen: @escaping (NSScreen) -> Void,
@@ -1393,6 +1628,10 @@ private final class PetMenuTarget: NSObject {
          onSetHangDuration: @escaping (TimeInterval) -> Void,
          onToggleSitDock: @escaping () -> Void,
          onDemoAngry: @escaping () -> Void,
+         onDemoSweat: @escaping () -> Void,
+         onDemoSleep: @escaping () -> Void,
+         onDemoDizzy: @escaping () -> Void,
+         onDemoPetting: @escaping () -> Void,
          onDemoHangCountdown: @escaping () -> Void,
          onDemoCoding: @escaping () -> Void,
          onDemoQuestion: @escaping () -> Void,
@@ -1402,6 +1641,13 @@ private final class PetMenuTarget: NSObject {
          onDemoIdle: @escaping () -> Void) {
         self.onOpenCustomizer = onOpenCustomizer
         self.onOpenReminders = onOpenReminders
+        self.onQuickReminder = onQuickReminder
+        self.onPomodoroFocus = onPomodoroFocus
+        self.onPomodoroBreak = onPomodoroBreak
+        self.onPomodoroPause = onPomodoroPause
+        self.onPomodoroStop = onPomodoroStop
+        self.onToggleSounds = onToggleSounds
+        self.onToggleHardwareReactions = onToggleHardwareReactions
         self.onToggleHooks = onToggleHooks
         self.onHidePet = onHidePet
         self.onMoveToScreen = onMoveToScreen
@@ -1410,6 +1656,10 @@ private final class PetMenuTarget: NSObject {
         self.onSetHangDuration = onSetHangDuration
         self.onToggleSitDock = onToggleSitDock
         self.onDemoAngry = onDemoAngry
+        self.onDemoSweat = onDemoSweat
+        self.onDemoSleep = onDemoSleep
+        self.onDemoDizzy = onDemoDizzy
+        self.onDemoPetting = onDemoPetting
         self.onDemoHangCountdown = onDemoHangCountdown
         self.onDemoCoding = onDemoCoding
         self.onDemoQuestion = onDemoQuestion
@@ -1421,6 +1671,13 @@ private final class PetMenuTarget: NSObject {
 
     @objc func openCustomizer() { onOpenCustomizer() }
     @objc func openReminders() { onOpenReminders() }
+    @objc func quickReminder() { onQuickReminder() }
+    @objc func pomodoroFocus() { onPomodoroFocus() }
+    @objc func pomodoroBreak() { onPomodoroBreak() }
+    @objc func pomodoroPause() { onPomodoroPause() }
+    @objc func pomodoroStop() { onPomodoroStop() }
+    @objc func toggleSounds() { onToggleSounds() }
+    @objc func toggleHardwareReactions() { onToggleHardwareReactions() }
     @objc func toggleHooks() { onToggleHooks() }
     @objc func hidePet() { onHidePet() }
     @objc func moveToScreen(_ sender: NSMenuItem) {
@@ -1438,6 +1695,10 @@ private final class PetMenuTarget: NSObject {
     @objc func demoHangCountdown() { onDemoHangCountdown() }
     @objc func toggleSitDock() { onToggleSitDock() }
     @objc func demoAngry() { onDemoAngry() }
+    @objc func demoSweat() { onDemoSweat() }
+    @objc func demoSleep() { onDemoSleep() }
+    @objc func demoDizzy() { onDemoDizzy() }
+    @objc func demoPetting() { onDemoPetting() }
     @objc func demoCoding() { onDemoCoding() }
     @objc func demoQuestion() { onDemoQuestion() }
     @objc func demoSubagent() { onDemoSubagent() }
@@ -1563,6 +1824,7 @@ private final class PetHostingView: NSHostingView<DesktopPetView> {
 private struct DesktopPetView: View {
     @ObservedObject var monitor: ClaudeActivityMonitor
     @ObservedObject var reminders: MascotReminderStore
+    @ObservedObject var pomodoro: PomodoroManager
     @ObservedObject var state: DesktopPetState
     var onDropNow: () -> Void
     var onOpenReminders: () -> Void
@@ -1595,6 +1857,9 @@ private struct DesktopPetView: View {
                 } else if state.isHoveringTasks && !reminders.pendingReminders.isEmpty {
                     openTasksBubble(pointingUp: true)
                         .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                } else if pomodoro.isActive {
+                    pomodoroBubble(pointingUp: true)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
                 } else if let info = monitor.statusInfo {
                     activityBubble(info, pointingUp: true)
                         .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
@@ -1621,6 +1886,9 @@ private struct DesktopPetView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                 } else if state.isHoveringTasks && !reminders.pendingReminders.isEmpty {
                     openTasksBubble(pointingUp: false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                } else if pomodoro.isActive {
+                    pomodoroBubble(pointingUp: false)
                         .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                 } else if let info = monitor.statusInfo {
                     activityBubble(info, pointingUp: false)
@@ -2084,6 +2352,76 @@ private struct DesktopPetView: View {
                 DownPointerTriangle()
                     .fill(Color.obsidianSurface)
                     .frame(width: 12, height: 7)
+                    .offset(x: pointerX, y: -1)
+            }
+        }
+    }
+
+    // MARK: Pílula Pomodoro (Foco / Pausa)
+
+    private func pomodoroBubble(pointingUp: Bool) -> some View {
+        let isFocus = pomodoro.phase == .focus
+        let accent: Color = isFocus ? .claudeOrange : .antigravityMint
+        let pointerX = max(-96, min(96, state.mascotOffsetX))
+        return VStack(spacing: 0) {
+            if pointingUp {
+                UpPointerTriangle()
+                    .fill(Color.obsidianSurface)
+                    .frame(width: 11, height: 6)
+                    .offset(x: pointerX, y: 1)
+            }
+
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 6.5, height: 6.5)
+
+                Text(isFocus ? L("Focus") : L("Break"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.88))
+
+                Text(pomodoro.formattedRemaining)
+                    .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundColor(accent)
+
+                Button {
+                    pomodoro.togglePause()
+                } label: {
+                    Image(systemName: pomodoro.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    pomodoro.stop()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white.opacity(0.65))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+                ZStack {
+                    Color.obsidianSurface
+                    DotMatrixBackground(opacity: 0.08)
+                }
+            )
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(accent.opacity(0.55), lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 10, x: 0, y: 4)
+
+            if !pointingUp {
+                DownPointerTriangle()
+                    .fill(Color.obsidianSurface)
+                    .frame(width: 11, height: 6)
                     .offset(x: pointerX, y: -1)
             }
         }
