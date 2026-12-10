@@ -10,7 +10,7 @@ Widget de barra de menus para macOS que mostra, de forma animada, os
 **limites de uso do plano Claude** — a mesma informação do `/usage` do
 Claude Code — mais o status da plataforma.
 
-Versão atual: **1.3.1** (ver [CHANGELOG.md](CHANGELOG.md)).
+Versão atual: **1.4.0** (ver [CHANGELOG.md](CHANGELOG.md)).
 
 ## Instalação
 
@@ -130,12 +130,12 @@ esmaecido enquanto a sessão está abaixo de 25/50/75% — sem nunca esconder o
 ícone, que continua clicável.
 
 **No notch do MacBook** (menu → **Mostrar no notch**): o mascote do Claude
-Code e a porcentagem ficam logo à direita do notch, no lugar do ícone da barra.
-Com o mouse em cima, desce um card no estilo Live Activity com a sessão em
-barras, o tempo até o reset e a semana. Clique abre o painel; clique direito, o
-menu. Só a orelha direita é usada porque os menus dos apps crescem da esquerda
-até o notch. Sem tela com notch (monitor externo, tampa fechada), o ícone volta
-para a barra de menus.
+Code e a porcentagem ficam logo à direita do notch, no lugar do ícone da barra,
+e o uso de memória RAM do Mac aparece à esquerda (opcional em **Mostrar memória
+do Mac no notch**). Com o mouse em cima, desce um card no estilo Live Activity
+com a sessão em barras, o tempo até o reset, a semana e a memória em GB. Clique
+abre o painel; clique direito, o menu. Sem tela com notch (monitor externo,
+tampa fechada), o ícone volta para a barra de menus.
 
 <p align="center">
   <img src="docs/notch.png" width="460" alt="A faixa no notch fechada, só com o mascote e 24%, e aberta, com a sessão em barras, o reset e a semana">

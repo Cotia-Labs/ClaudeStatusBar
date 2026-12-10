@@ -5,6 +5,16 @@ versionamento conforme [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [1.4.0] — 2026-12-10
+
+### Adicionado
+
+- **Uso de memória do Mac no notch.** Nova orelha à esquerda do notch mostrando
+  o percentual de RAM em uso (fórmula do Monitor de Atividade: App + Residente +
+  Compactada) com cor que reage à pressão de memória do sistema, além de uma
+  barra com o detalhe em GB no card expandido. Pode ser ligado ou desligado pelo
+  menu em "Mostrar memória do Mac no notch".
+
 ## [1.3.1] — 2026-10-30
 
 ### Alterado
