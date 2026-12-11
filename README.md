@@ -153,7 +153,8 @@ estimado de consumo das sessões de IA (`~%/h`).
 **Mascote na tela, Estúdio, Pomodoro & Lembretes 2.0** (menu → **Mascote na tela** /
 **Personalizar mascote…**): o mascote em pixel art passeia pela base da tela,
 **senta no status dock** quando o dock está na base ou nas laterais (e fica
-**bravo** se você o derrubar!), **pendura-se no topo da tela** com contagem
+**bravo** se você o derrubar — ou **saca o laser e atira no cursor** se você
+irritá-lo 3 vezes!), **pendura-se no topo da tela** com contagem
 regressiva e paraquedas parametrizáveis, e reage ao **hardware e cursor do Mac**
 (**suando** em CPU >= 80% ou térmico alto, **bateria baixa** em <= 15%,
 **dormindo `Zzz`** por inatividade, **carinho com corações** ao passar o

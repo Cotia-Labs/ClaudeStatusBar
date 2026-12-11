@@ -23,6 +23,20 @@ final class DesktopPetOverlay {
     private static let dockSitCooldown: TimeInterval = 75
     private static let jumpDuration: TimeInterval = 0.44
     private static let angryDuration: TimeInterval = 4.6
+    private static let shootingDuration: TimeInterval = 5.0
+    private static let annoyWindow: TimeInterval = 45.0
+    private static let fireInterval: TimeInterval = 0.20
+
+    private struct LaserBolt {
+        let id = UUID()
+        let panel: NSPanel
+        var x: CGFloat
+        var y: CGFloat
+        let vx: CGFloat
+        let vy: CGFloat
+        var life: TimeInterval
+        let maxLife: TimeInterval
+    }
 
     private let monitor: ClaudeActivityMonitor
     private let reminders: MascotReminderStore
@@ -73,6 +87,11 @@ final class DesktopPetOverlay {
     private var reactionTestActivity: MascotActivity?
     private var celebrationUntil: Date?
     private var isDragging = false
+    private var annoyTimestamps: [Date] = []
+    private var shootingUntil: Date?
+    private var nextShotAt: Date = .distantPast
+    private var shotCounter = 0
+    private var activeBolts: [LaserBolt] = []
 
     // Pool de janelinhas para mini-robôs subagentes
     private var subagentWindows: [String: SubagentWindowEntry] = [:]
@@ -164,6 +183,8 @@ final class DesktopPetOverlay {
         guard Preferences.showDesktopPet, let screen = targetScreen else {
             cancelHoverNow()
             celebrationUntil = nil
+            shootingUntil = nil
+            clearBolts()
             stopPhysics()
             panel?.orderOut(nil)
             clearSubagentWindows()
@@ -487,7 +508,12 @@ final class DesktopPetOverlay {
         startPhysics()
     }
 
-    func triggerAngryReaction(duration: TimeInterval = 4.6) {
+    func triggerAngryReaction(duration: TimeInterval = 4.6,
+                              customMessage: String? = nil,
+                              trackAnnoyance: Bool = true) {
+        if trackAnnoyance && registerAnnoyance() {
+            return
+        }
         cancelHoverNow()
         celebrationUntil = nil
         clearDockSitAndAngry()
@@ -499,9 +525,49 @@ final class DesktopPetOverlay {
             L("Seriously?! You knocked me off! 💢"),
             L("Can't even rest in peace… 😠")
         ]
-        state.angryMessage = lines.randomElement()
+        state.angryMessage = customMessage ?? lines.randomElement()
         nextDockSitAllowed = Date().addingTimeInterval(45)
         syncPanelFrame()
+    }
+
+    func triggerShootingRampage(duration: TimeInterval = 5.0) {
+        cancelHoverNow()
+        celebrationUntil = nil
+        clearDockSitAndAngry()
+        isHanging = false
+        state.isHanging = false
+        hangReleaseDate = nil
+        state.hangCountdown = nil
+        panel?.level = .floating
+        if let screen = targetScreen {
+            let floorY = baselineY(on: screen)
+            if mascotBaseY < floorY { mascotBaseY = floorY }
+        }
+        shootingUntil = Date().addingTimeInterval(duration)
+        nextShotAt = .distantPast
+        shotCounter = 0
+        state.overrideActivity = .shooting
+        let lines = [
+            L("ENOUGH!! PEW PEW PEW!! 🔫🔥"),
+            L("You asked for it!! Laser time!! ⚡💢")
+        ]
+        state.angryMessage = lines.randomElement()
+        MascotSoundEffect.play(.angry)
+        syncPanelFrame()
+        startPhysics()
+    }
+
+    @discardableResult
+    private func registerAnnoyance() -> Bool {
+        let now = Date()
+        annoyTimestamps = annoyTimestamps.filter { now.timeIntervalSince($0) <= Self.annoyWindow }
+        annoyTimestamps.append(now)
+        if annoyTimestamps.count >= 3 {
+            annoyTimestamps.removeAll()
+            triggerShootingRampage()
+            return true
+        }
+        return false
     }
 
     func previewPose(_ activity: MascotActivity, duration: TimeInterval = 3.5) {
@@ -521,12 +587,21 @@ final class DesktopPetOverlay {
         isFallingAngry = false
         fallVelocity = 0
         angryUntil = nil
+        shootingUntil = nil
         dizzyUntil = nil
         pettingUntil = nil
         reactionTestUntil = nil
         reactionTestActivity = nil
         draggedOffDock = false
         state.angryMessage = nil
+    }
+
+    private func clearBolts() {
+        for bolt in activeBolts {
+            bolt.panel.orderOut(nil)
+            bolt.panel.close()
+        }
+        activeBolts.removeAll()
     }
 
     // MARK: Hover sobre o mascote para listar tarefas em aberto
@@ -615,6 +690,7 @@ final class DesktopPetOverlay {
     }
 
     private func detectCursorPetOrDizzy(point: NSPoint) {
+        guard shootingUntil == nil else { return }
         let now = Date()
         recentCursorPoints.append((now, point.x))
         recentCursorPoints.removeAll { now.timeIntervalSince($0.date) > 0.85 }
@@ -636,6 +712,9 @@ final class DesktopPetOverlay {
 
         if reversals >= 4 && travel > 110 && dizzyUntil == nil {
             recentCursorPoints.removeAll()
+            if registerAnnoyance() {
+                return
+            }
             dizzyUntil = now.addingTimeInterval(2.6)
             state.overrideActivity = .dizzy
             return
@@ -684,8 +763,29 @@ final class DesktopPetOverlay {
         let maxX = max(minX, visible.maxX - 64)
 
         stepSubagents(floorY: floorY)
+        stepBolts()
 
         if isDragging { return }
+
+        if let until = shootingUntil {
+            let now = Date()
+            if now < until {
+                let mouse = NSEvent.mouseLocation
+                state.facingLeft = mouse.x < mascotCenterX
+                if state.overrideActivity != .shooting {
+                    state.overrideActivity = .shooting
+                }
+                if now >= nextShotAt {
+                    nextShotAt = now.addingTimeInterval(Self.fireInterval)
+                    spawnLaserBolt(toward: mouse)
+                }
+                return
+            }
+            shootingUntil = nil
+            state.angryMessage = nil
+            state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
+            syncPanelFrame()
+        }
 
         if isFallingAngry {
             fallVelocity += 1150 * CGFloat(Self.tickInterval)
@@ -1122,6 +1222,7 @@ final class DesktopPetOverlay {
             self.jumpState = nil
             self.isFallingAngry = false
             self.angryUntil = nil
+            self.shootingUntil = nil
             self.state.angryMessage = nil
             if self.isHanging {
                 self.mascotBaseY = (self.panel?.frame.maxY ?? self.mascotBaseY) - 66
@@ -1342,7 +1443,91 @@ final class DesktopPetOverlay {
         }
         if !reminders.pendingReminders.isEmpty {
             onOpenReminders()
+            return
         }
+
+        if shootingUntil != nil {
+            shootingUntil = Date().addingTimeInterval(3.0)
+            spawnLaserBolt(toward: NSEvent.mouseLocation)
+            return
+        }
+
+        // Cutucar o mascote 3 vezes seguidas deixa ele furioso com blaster laser
+        if registerAnnoyance() {
+            return
+        }
+        if annoyTimestamps.count == 1 {
+            triggerAngryReaction(
+                duration: 2.4,
+                customMessage: L("Hey! Stop poking me… (1/3) 😠"),
+                trackAnnoyance: false
+            )
+        } else {
+            triggerAngryReaction(
+                duration: 2.8,
+                customMessage: L("Last warning!! Don't push it… (2/3) 💢"),
+                trackAnnoyance: false
+            )
+        }
+    }
+
+    private func spawnLaserBolt(toward target: NSPoint) {
+        let startX = mascotCenterX + (state.facingLeft ? -26 : 26)
+        let startY = mascotBaseY + 26
+        let baseAngle = Double(atan2(target.y - startY, target.x - startX))
+        let spread = Double.random(in: -0.09...0.09)
+        let angle = baseAngle + spread
+        let speed: CGFloat = 980
+        let vx = CGFloat(cos(angle)) * speed
+        let vy = CGFloat(sin(angle)) * speed
+
+        let boltColor: Color = (shotCounter % 3 == 0)
+            ? Color(red: 56 / 255, green: 217 / 255, blue: 248 / 255)
+            : Color(red: 251 / 255, green: 146 / 255, blue: 60 / 255)
+        if shotCounter % 2 == 0 {
+            MascotSoundEffect.play(.laser)
+        }
+        shotCounter += 1
+
+        let size: CGFloat = 28
+        let panel = NSPanel(contentRect: NSRect(x: startX - size / 2, y: startY - size / 2, width: size, height: size),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.contentView = NSHostingView(rootView: LaserBoltView(angleRadians: -angle, color: boltColor))
+        panel.orderFrontRegardless()
+
+        activeBolts.append(LaserBolt(panel: panel, x: startX, y: startY, vx: vx, vy: vy, life: 0, maxLife: 1.05))
+        if activeBolts.count > 14 {
+            let dropped = activeBolts.removeFirst()
+            dropped.panel.orderOut(nil)
+            dropped.panel.close()
+        }
+    }
+
+    private func stepBolts() {
+        guard !activeBolts.isEmpty else { return }
+        let dt = CGFloat(Self.tickInterval)
+        let bounds = allScreensUnionFrame().insetBy(dx: -40, dy: -40)
+        var remaining: [LaserBolt] = []
+        for var bolt in activeBolts {
+            bolt.x += bolt.vx * dt
+            bolt.y += bolt.vy * dt
+            bolt.life += Self.tickInterval
+            if bolt.life >= bolt.maxLife || !bounds.contains(NSPoint(x: bolt.x, y: bolt.y)) {
+                bolt.panel.orderOut(nil)
+                bolt.panel.close()
+            } else {
+                bolt.panel.setFrameOrigin(NSPoint(x: bolt.x - 14, y: bolt.y - 14))
+                remaining.append(bolt)
+            }
+        }
+        activeBolts = remaining
     }
 
     private func showPetMenu(anchoredTo view: NSView) {
@@ -1383,6 +1568,7 @@ final class DesktopPetOverlay {
                 }
             },
             onDemoAngry: { [weak self] in self?.triggerAngryReaction() },
+            onDemoShoot: { [weak self] in self?.triggerShootingRampage() },
             onDemoSweat: { [weak self] in self?.previewPose(.sweating) },
             onDemoSleep: { [weak self] in self?.previewPose(.sleeping) },
             onDemoDizzy: { [weak self] in self?.previewPose(.dizzy) },
@@ -1543,6 +1729,7 @@ final class DesktopPetOverlay {
             (L("Hang + countdown"), #selector(PetMenuTarget.demoHangCountdown)),
             (L("Sit on status dock"), #selector(PetMenuTarget.toggleSitDock)),
             (L("Angry reaction"), #selector(PetMenuTarget.demoAngry)),
+            (L("Shoot"), #selector(PetMenuTarget.demoShoot)),
             (L("Sweating"), #selector(PetMenuTarget.demoSweat)),
             (L("Sleeping"), #selector(PetMenuTarget.demoSleep)),
             (L("Petting"), #selector(PetMenuTarget.demoPetting)),
@@ -1599,6 +1786,7 @@ private final class PetMenuTarget: NSObject {
     let onSetHangDuration: (TimeInterval) -> Void
     let onToggleSitDock: () -> Void
     let onDemoAngry: () -> Void
+    let onDemoShoot: () -> Void
     let onDemoSweat: () -> Void
     let onDemoSleep: () -> Void
     let onDemoDizzy: () -> Void
@@ -1628,6 +1816,7 @@ private final class PetMenuTarget: NSObject {
          onSetHangDuration: @escaping (TimeInterval) -> Void,
          onToggleSitDock: @escaping () -> Void,
          onDemoAngry: @escaping () -> Void,
+         onDemoShoot: @escaping () -> Void,
          onDemoSweat: @escaping () -> Void,
          onDemoSleep: @escaping () -> Void,
          onDemoDizzy: @escaping () -> Void,
@@ -1656,6 +1845,7 @@ private final class PetMenuTarget: NSObject {
         self.onSetHangDuration = onSetHangDuration
         self.onToggleSitDock = onToggleSitDock
         self.onDemoAngry = onDemoAngry
+        self.onDemoShoot = onDemoShoot
         self.onDemoSweat = onDemoSweat
         self.onDemoSleep = onDemoSleep
         self.onDemoDizzy = onDemoDizzy
@@ -1695,6 +1885,7 @@ private final class PetMenuTarget: NSObject {
     @objc func demoHangCountdown() { onDemoHangCountdown() }
     @objc func toggleSitDock() { onToggleSitDock() }
     @objc func demoAngry() { onDemoAngry() }
+    @objc func demoShoot() { onDemoShoot() }
     @objc func demoSweat() { onDemoSweat() }
     @objc func demoSleep() { onDemoSleep() }
     @objc func demoDizzy() { onDemoDizzy() }
@@ -2523,5 +2714,27 @@ private struct SubagentPetView: View {
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+}
+
+private struct LaserBoltView: View {
+    let angleRadians: Double
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Capsule()
+                .fill(color.opacity(0.45))
+                .frame(width: 22, height: 8)
+                .blur(radius: 2.5)
+            Capsule()
+                .fill(color)
+                .frame(width: 16, height: 4)
+            Capsule()
+                .fill(Color.white.opacity(0.95))
+                .frame(width: 10, height: 2)
+        }
+        .rotationEffect(.radians(angleRadians))
+        .frame(width: 28, height: 28)
     }
 }

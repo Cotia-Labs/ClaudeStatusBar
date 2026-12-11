@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onHangTest: { [weak self] in self?.desktopPet.hangAtTop(countdownNow: true) },
             onSitTest: { [weak self] in self?.desktopPet.sitOnDock(animated: true) },
             onAngryTest: { [weak self] in self?.desktopPet.triggerAngryReaction() },
+            onShootTest: { [weak self] in self?.desktopPet.triggerShootingRampage() },
             onStayStillChange: { [weak self] in self?.desktopPet.syncStayStillPreference() },
             onHangDurationChange: { [weak self] duration in self?.desktopPet.updateHangDuration(duration) },
             onOpenReminders: { [weak self] in self?.openMascotReminders() },

@@ -321,6 +321,7 @@ enum MascotActivity: Equatable, Sendable {
     case petting
     case dizzy
     case focusing
+    case shooting
 }
 
 /// Visual dos mini-robôs subagentes (inspirados nas referências pixel art CRT).
@@ -415,6 +416,7 @@ struct PixelMascotSprite: View {
                 || activity == .petting
                 || activity == .dizzy
                 || activity == .focusing
+                || activity == .shooting
             let isInVehicle = (appearance.extra == .raceCar || appearance.extra == .vikingBoat) && !hidesVehicle
 
             if activity == .parachuting {
@@ -491,6 +493,8 @@ struct PixelMascotSprite: View {
             return CGFloat(sin(Double(tick) * 0.9) * 0.7)
         case .focusing:
             return (phase == 16) ? -0.25 : 0
+        case .shooting:
+            return (tick % 2 == 0) ? 0 : -1
         case .celebrating:
             return (tick % 4 < 2) ? -1.1 : 0
         case .thinking:
@@ -580,6 +584,10 @@ struct PixelMascotSprite: View {
         case .focusing:
             px(bx - 2, by + 4, 2, 2, armColor, true)
             px(bx + 12, by + 4, 2, 2, armColor, true)
+        case .shooting:
+            let kick = tick % 2 == 0 ? 0 : -1
+            px(bx - 2, by + 4, 2, 2, armColor, true)
+            px(bx + 12 + kick, by + 3, 2, 2, armColor, true)
         default:
             if appearance.extra == .heart || appearance.extra == .lasso {
                 px(bx - 2, by + 4, 2, 2, armColor, true)
@@ -676,6 +684,17 @@ struct PixelMascotSprite: View {
             let flush = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255).opacity(0.8)
             px(bx + 1, by + 5, 2, 1, flush, true)
             px(bx + 9, by + 5, 2, 1, flush, true)
+            return
+        }
+
+        if activity == .shooting {
+            let glowEye = Color(red: 248 / 255, green: 113 / 255, blue: 113 / 255)
+            px(bx + 1, by + 1, 2, 1, eye, true)
+            px(bx + 3, by + 2, 1, 1, eye, true)
+            px(bx + 9, by + 1, 2, 1, eye, true)
+            px(bx + 8, by + 2, 1, 1, eye, true)
+            px(bx + 2, by + 3, 2, 1, glowEye, true)
+            px(bx + 8, by + 3, 2, 1, glowEye, true)
             return
         }
 
@@ -1072,6 +1091,7 @@ struct PixelMascotSprite: View {
             || activity == .petting
             || activity == .dizzy
             || activity == .focusing
+            || activity == .shooting
 
         switch appearance.extra {
         case .none, .cape, .backpack:
@@ -1426,6 +1446,34 @@ struct PixelMascotSprite: View {
             // Pontinho de foco Pomodoro brilhando ao lado
             let glow = tick % 4 < 2 ? Color.claudeOrange : Color.memoryAmber
             px(bx + 14, by + 1, 2, 2, glow, true)
+
+        case .shooting:
+            // Pistola de plasma retrô com recuo e clarão no cano + veia de raiva 💢
+            let gunMetal = Color(red: 36 / 255, green: 42 / 255, blue: 54 / 255)
+            let gunGrip = Color(red: 24 / 255, green: 27 / 255, blue: 34 / 255)
+            let coreGlow = tick % 2 == 0
+                ? Color(red: 56 / 255, green: 217 / 255, blue: 248 / 255)
+                : Color(red: 251 / 255, green: 146 / 255, blue: 60 / 255)
+            let muzzle = Color(red: 253 / 255, green: 224 / 255, blue: 71 / 255)
+            let red = Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)
+            let kick = tick % 2 == 0 ? 0 : -1
+            let gx = bx + 13 + kick
+            let gy = by + 2
+
+            px(gx, gy + 1, 2, 3, gunGrip, true)
+            px(gx + 1, gy, 6, 2, gunMetal, true)
+            px(gx + 2, gy, 2, 1, coreGlow, true)
+            if tick % 2 == 0 {
+                px(gx + 7, gy, 2, 2, muzzle, true)
+                px(gx + 9, gy, 1, 1, Color.white.opacity(0.95), true)
+            }
+
+            let pop = tick % 4 < 2 ? 0 : -1
+            px(bx - 1, by - 4 + pop, 1, 1, red, false)
+            px(bx + 1, by - 4 + pop, 1, 1, red, false)
+            px(bx, by - 3 + pop, 1, 1, red, false)
+            px(bx - 1, by - 2 + pop, 1, 1, red, false)
+            px(bx + 1, by - 2 + pop, 1, 1, red, false)
 
         case .idle, .walking, .parachuting, .hanging, .sitting:
             break

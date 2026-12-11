@@ -9,6 +9,7 @@ enum MascotSoundEffect {
     case reminder
     case pomodoroEnd
     case pet
+    case laser
 
     static func play(_ effect: MascotSoundEffect) {
         guard Preferences.mascotSoundsEnabled else { return }
@@ -33,6 +34,9 @@ enum MascotSoundEffect {
         case .pet:
             name = "Purr"
             volume = 0.20
+        case .laser:
+            name = "Morse"
+            volume = 0.26
         }
         guard let sound = NSSound(named: name) else { return }
         sound.volume = volume

@@ -12,6 +12,7 @@ final class MascotCustomizerController {
     private let onHangTest: () -> Void
     private let onSitTest: () -> Void
     private let onAngryTest: () -> Void
+    private let onShootTest: () -> Void
     private let onStayStillChange: () -> Void
     private let onHangDurationChange: (TimeInterval) -> Void
     private let onOpenReminders: () -> Void
@@ -30,6 +31,7 @@ final class MascotCustomizerController {
          onHangTest: @escaping () -> Void,
          onSitTest: @escaping () -> Void,
          onAngryTest: @escaping () -> Void,
+         onShootTest: @escaping () -> Void,
          onStayStillChange: @escaping () -> Void,
          onHangDurationChange: @escaping (TimeInterval) -> Void,
          onOpenReminders: @escaping () -> Void,
@@ -45,6 +47,7 @@ final class MascotCustomizerController {
         self.onHangTest = onHangTest
         self.onSitTest = onSitTest
         self.onAngryTest = onAngryTest
+        self.onShootTest = onShootTest
         self.onStayStillChange = onStayStillChange
         self.onHangDurationChange = onHangDurationChange
         self.onOpenReminders = onOpenReminders
@@ -70,6 +73,7 @@ final class MascotCustomizerController {
             onHangTest: onHangTest,
             onSitTest: onSitTest,
             onAngryTest: onAngryTest,
+            onShootTest: onShootTest,
             onStayStillChange: onStayStillChange,
             onHangDurationChange: onHangDurationChange,
             onOpenReminders: onOpenReminders,
@@ -169,6 +173,7 @@ private struct MascotCustomizerView: View {
     var onHangTest: () -> Void
     var onSitTest: () -> Void
     var onAngryTest: () -> Void
+    var onShootTest: () -> Void
     var onStayStillChange: () -> Void
     var onHangDurationChange: (TimeInterval) -> Void
     var onOpenReminders: () -> Void
@@ -222,7 +227,8 @@ private struct MascotCustomizerView: View {
         AnimationPoseItem(title: L("Low battery"), symbol: "battery.25", activity: .lowBattery),
         AnimationPoseItem(title: L("Pet"), symbol: "heart", activity: .petting),
         AnimationPoseItem(title: L("Dizzy"), symbol: "tornado", activity: .dizzy),
-        AnimationPoseItem(title: L("Angry"), symbol: "bolt.fill", activity: .angry)
+        AnimationPoseItem(title: L("Angry"), symbol: "bolt.fill", activity: .angry),
+        AnimationPoseItem(title: L("Shoot"), symbol: "scope", activity: .shooting)
     ]
 
     var body: some View {
@@ -907,6 +913,10 @@ private struct MascotCustomizerView: View {
                         gestureRow(symbol: "cursorarrow.click.2",
                                    gesture: L("Right-click mascot"),
                                    effect: L("Quick menu for actions & poses"))
+                        settingsDivider
+                        gestureRow(symbol: "scope",
+                                   gesture: L("Annoy 3 times"),
+                                   effect: L("Pulls out a laser blaster and fires at cursor!"))
                     }
                 }
             }
@@ -1172,6 +1182,7 @@ private struct MascotCustomizerView: View {
         case .petting: return L("Pet")
         case .dizzy: return L("Dizzy")
         case .angry: return L("Angry")
+        case .shooting: return L("Shoot")
         }
     }
 
@@ -1221,6 +1232,8 @@ private struct MascotCustomizerView: View {
             onSitTest()
         case .angry:
             onAngryTest()
+        case .shooting:
+            onShootTest()
         case .reading:
             monitor.activity = .reading
             monitor.setStatus(action: L("Reading"),
