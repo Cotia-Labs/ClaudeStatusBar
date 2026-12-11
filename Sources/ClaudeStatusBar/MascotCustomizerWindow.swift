@@ -818,16 +818,16 @@ private struct MascotCustomizerView: View {
 
                         settingsToggleRow(
                             title: L("Sit on active window"),
-                            subtitle: sitOnActiveWindow && !ActiveWindowTracker.isTrusted
-                                ? L("Grant Accessibility permission in System Settings")
-                                : L("Perch on the top edge of your active window"),
+                            subtitle: L("Perch on the top edge of your active window"),
                             isOn: Binding(
                                 get: { sitOnActiveWindow },
                                 set: { newValue in
                                     sitOnActiveWindow = newValue
                                     Preferences.mascotSitOnActiveWindow = newValue
-                                    if newValue && !ActiveWindowTracker.isTrusted {
-                                        ActiveWindowTracker.requestPermission()
+                                    if newValue {
+                                        onPerchWindowTest()
+                                    } else {
+                                        onMovementStyleChange()
                                     }
                                 }
                             )

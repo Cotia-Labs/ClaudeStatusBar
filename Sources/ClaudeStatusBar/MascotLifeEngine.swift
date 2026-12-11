@@ -1,5 +1,5 @@
 import AppKit
-import ApplicationServices
+import CoreGraphics
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -176,84 +176,125 @@ final class PomodoroDistractionGuard {
     }
 }
 
-// MARK: - Rastreamento da Janela Ativa (Accessibility opcional)
+// MARK: - Rastreamento da Janela Ativa (CGWindowList, sem permissão de Acessibilidade)
 
-/// Lê a geometria da janela em foco via Accessibility API para permitir que o mascote sente no topo dela.
+/// Lê a geometria real das janelas visíveis na tela via CoreGraphics (`CGWindowListCopyWindowInfo`)
+/// para o mascote pular, sentar e acompanhar o topo/barra de abas sem exigir Acessibilidade.
 @MainActor
 enum ActiveWindowTracker {
     struct WindowTarget: Equatable {
+        let windowID: CGWindowID
         let pid: pid_t
         let appName: String
         let frame: NSRect
         let screen: NSScreen
     }
 
-    static var isTrusted: Bool {
-        AXIsProcessTrusted()
+    static var isTrusted: Bool { true }
+
+    private static let excludedOwners: Set<String> = [
+        "Dock",
+        "Window Server",
+        "Control Center",
+        "Notification Center",
+        "Spotlight",
+        "SystemUIServer",
+        "Wallpaper",
+        "loginwindow"
+    ]
+
+    static func allVisibleWindows() -> [WindowTarget] {
+        guard let primaryScreen = NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first,
+              let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let primaryHeight = primaryScreen.frame.height
+        var results: [WindowTarget] = []
+
+        for entry in rawList {
+            let layer = entry[kCGWindowLayer as String] as? Int ?? -1
+            guard layer == 0 else { continue }
+
+            let pid = entry[kCGWindowOwnerPID as String] as? pid_t ?? 0
+            guard pid > 0, pid != ownPID else { continue }
+
+            let alpha = entry[kCGWindowAlpha as String] as? Double ?? 1.0
+            guard alpha > 0.05 else { continue }
+
+            let ownerName = entry[kCGWindowOwnerName as String] as? String ?? "App"
+            guard !excludedOwners.contains(ownerName) else { continue }
+
+            guard let windowID = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat],
+                  let cgX = bounds["X"],
+                  let cgY = bounds["Y"],
+                  let cgW = bounds["Width"],
+                  let cgH = bounds["Height"],
+                  cgW >= 260, cgH >= 160 else {
+                continue
+            }
+
+            let bottomY = primaryHeight - (cgY + cgH)
+            let rect = NSRect(x: cgX, y: bottomY, width: cgW, height: cgH)
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                ?? NSScreen.screens.first(where: { $0.frame.intersects(rect) }) else {
+                continue
+            }
+
+            // Ignora apenas espaços em tela cheia nativa (quando a barra de menus está recolhida).
+            let menuBarHiddenOnScreen = abs(screen.visibleFrame.maxY - screen.frame.maxY) < 2
+            let coversEntireScreen = rect.height >= screen.frame.height - 2 && rect.width >= screen.frame.width - 2
+            if menuBarHiddenOnScreen && coversEntireScreen {
+                continue
+            }
+
+            results.append(WindowTarget(
+                windowID: windowID,
+                pid: pid,
+                appName: ownerName,
+                frame: rect,
+                screen: screen
+            ))
+        }
+
+        return results
     }
 
-    static func requestPermission() {
-        let options = ["AXTrustedCheckOptionPrompt" as CFString: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+    static func frontmostWindow(preferredScreen: NSScreen? = nil) -> WindowTarget? {
+        let windows = allVisibleWindows()
+        guard !windows.isEmpty else { return nil }
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if let frontApp = NSWorkspace.shared.frontmostApplication,
+           frontApp.processIdentifier != ownPID {
+            let appWindows = windows.filter { $0.pid == frontApp.processIdentifier }
+            if let preferredScreen, let onScreen = appWindows.first(where: { $0.screen == preferredScreen }) {
+                return onScreen
+            }
+            if let first = appWindows.first {
+                return first
+            }
+        }
+
+        if let preferredScreen, let onScreen = windows.first(where: { $0.screen == preferredScreen }) {
+            return onScreen
+        }
+        return windows.first
     }
 
-    static func frontmostWindow() -> WindowTarget? {
-        guard isTrusted,
-              let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              let primaryMaxY = NSScreen.screens.first?.frame.maxY else {
-            return nil
-        }
+    static func window(withID id: CGWindowID) -> WindowTarget? {
+        allVisibleWindows().first { $0.windowID == id }
+    }
 
-        let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        var windowValue: CFTypeRef?
-        let focusErr = AXUIElementCopyAttributeValue(appElement, "AXFocusedWindow" as CFString, &windowValue)
-        guard focusErr == .success, let rawWindow = windowValue else {
-            return nil
+    static func windowUnderTopEdge(point: NSPoint) -> WindowTarget? {
+        allVisibleWindows().first { target in
+            point.x >= target.frame.minX + 24
+                && point.x <= target.frame.maxX - 24
+                && abs(point.y - target.frame.maxY) <= 44
         }
-        let windowElement = unsafeBitCast(rawWindow, to: AXUIElement.self)
-
-        var posValue: CFTypeRef?
-        var sizeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(windowElement, "AXPosition" as CFString, &posValue) == .success,
-              AXUIElementCopyAttributeValue(windowElement, "AXSize" as CFString, &sizeValue) == .success,
-              let rawPos = posValue,
-              let rawSize = sizeValue else {
-            return nil
-        }
-
-        let axPos = unsafeBitCast(rawPos, to: AXValue.self)
-        let axSize = unsafeBitCast(rawSize, to: AXValue.self)
-        var cgPoint = CGPoint.zero
-        var cgSize = CGSize.zero
-        guard AXValueGetValue(axPos, .cgPoint, &cgPoint),
-              AXValueGetValue(axSize, .cgSize, &cgSize) else {
-            return nil
-        }
-
-        guard cgSize.width >= 280, cgSize.height >= 180 else {
-            return nil
-        }
-
-        // Converte coordenadas AX (origem topo-esquerda da tela principal) para AppKit (origem base-esquerda).
-        let bottomY = primaryMaxY - cgPoint.y - cgSize.height
-        let rect = NSRect(x: cgPoint.x, y: bottomY, width: cgSize.width, height: cgSize.height)
-        let center = NSPoint(x: rect.midX, y: rect.midY)
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) else {
-            return nil
-        }
-
-        // Ignora janelas em tela cheia ou coladas no topo atrás da barra de menus.
-        guard rect.maxY <= screen.visibleFrame.maxY - 24 else {
-            return nil
-        }
-
-        return WindowTarget(
-            pid: app.processIdentifier,
-            appName: app.localizedName ?? "App",
-            frame: rect,
-            screen: screen
-        )
     }
 }
 

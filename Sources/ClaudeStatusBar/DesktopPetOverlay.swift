@@ -94,10 +94,11 @@ final class DesktopPetOverlay {
     private var shotCounter = 0
     private var activeBolts: [LaserBolt] = []
     private var isSittingOnWindow = false
-    private var seatedWindowPID: pid_t?
+    private var seatedWindowID: CGWindowID?
     private var windowSitUntil: Date?
-    private var nextWindowSitAllowed = Date().addingTimeInterval(15)
+    private var nextWindowSitAllowed = Date().addingTimeInterval(2.5)
     private var nextWindowCheckAt = Date.distantPast
+    private var windowJumpState: (startX: CGFloat, startY: CGFloat, endX: CGFloat, endY: CGFloat, elapsed: TimeInterval, target: ActiveWindowTracker.WindowTarget)?
 
     // Pool de janelinhas para mini-robôs subagentes
     private var subagentWindows: [String: SubagentWindowEntry] = [:]
@@ -231,6 +232,10 @@ final class DesktopPetOverlay {
     func refreshAppearance() {
         state.appearance = Preferences.mascotAppearance
         state.scale = Preferences.mascotScale
+        if isSittingOnWindow && !Preferences.mascotSitOnActiveWindow, let screen = currentScreen ?? targetScreen {
+            dropFromWindowToFloor(floorY: baselineY(on: screen))
+            return
+        }
         syncPanelFrame()
     }
 
@@ -617,9 +622,30 @@ final class DesktopPetOverlay {
         }
     }
 
-    func sitOnActiveWindow(animated: Bool = true) {
+    private func windowSeatPosition(
+        for target: ActiveWindowTracker.WindowTarget,
+        preferredX: CGFloat? = nil
+    ) -> (x: CGFloat, baseY: CGFloat, useStatusBarLevel: Bool) {
+        let minWindowX = target.frame.minX + 52
+        let maxWindowX = max(minWindowX, target.frame.maxX - 52)
+        let defaultX = target.frame.minX + target.frame.width * 0.72
+        let x = min(max(preferredX ?? defaultX, minWindowX), maxWindowX)
+
+        let spriteH = state.scale.frameHeight
+        let idealY = target.frame.maxY - round(10 * state.scale.multiplier)
+        let maxSafeY = target.screen.frame.maxY - spriteH - 2
+        let baseY = min(idealY, maxSafeY)
+        let useStatusBarLevel = (baseY + spriteH > target.screen.visibleFrame.maxY - 4)
+        return (x, baseY, useStatusBarLevel)
+    }
+
+    func sitOnActiveWindow(
+        animated: Bool = true,
+        target overrideTarget: ActiveWindowTracker.WindowTarget? = nil,
+        preferredX: CGFloat? = nil
+    ) {
         guard Preferences.showDesktopPet else { return }
-        guard let target = ActiveWindowTracker.frontmostWindow() else { return }
+        guard let target = overrideTarget ?? ActiveWindowTracker.frontmostWindow(preferredScreen: currentScreen) else { return }
         cancelHoverNow()
         celebrationUntil = nil
         clearDockSitAndAngry()
@@ -628,21 +654,45 @@ final class DesktopPetOverlay {
         hangReleaseDate = nil
         state.hangCountdown = nil
 
+        let seat = windowSeatPosition(for: target, preferredX: preferredX)
+        let sameScreen = (target.screen == currentScreen) && panel != nil
         currentScreen = target.screen
         Preferences.desktopPetScreenName = target.screen.localizedName
         panel = panel ?? makePanel()
 
-        let minWindowX = target.frame.minX + 44
-        let maxWindowX = max(minWindowX, target.frame.maxX - 44)
-        mascotCenterX = min(max(target.frame.midX, minWindowX), maxWindowX)
-        mascotBaseY = target.frame.maxY - 6
+        if animated && sameScreen && !Preferences.reduceMotion {
+            MascotSoundEffect.play(.jump)
+            windowJumpState = (
+                startX: mascotCenterX,
+                startY: mascotBaseY,
+                endX: seat.x,
+                endY: seat.baseY,
+                elapsed: 0,
+                target: target
+            )
+            state.facingLeft = seat.x < mascotCenterX
+            state.overrideActivity = .celebrating
+            panel?.level = seat.useStatusBarLevel ? .statusBar : .floating
+            panel?.orderFrontRegardless()
+            startPhysics()
+        } else {
+            seatImmediatelyOnWindow(target: target, seat: seat)
+        }
+    }
+
+    private func seatImmediatelyOnWindow(
+        target: ActiveWindowTracker.WindowTarget,
+        seat: (x: CGFloat, baseY: CGFloat, useStatusBarLevel: Bool)
+    ) {
+        windowJumpState = nil
+        mascotCenterX = seat.x
+        mascotBaseY = seat.baseY
         isSittingOnWindow = true
-        seatedWindowPID = target.pid
-        windowSitUntil = Date().addingTimeInterval(90)
+        seatedWindowID = target.windowID
+        windowSitUntil = Preferences.mascotSitOnActiveWindow ? nil : Date().addingTimeInterval(90)
         nextWindowCheckAt = Date().addingTimeInterval(0.25)
         state.overrideActivity = .sitting
-        if animated { MascotSoundEffect.play(.jump) }
-        panel?.level = .floating
+        panel?.level = seat.useStatusBarLevel ? .statusBar : .floating
         syncPanelFrame()
         panel?.orderFrontRegardless()
         startPhysics()
@@ -654,9 +704,10 @@ final class DesktopPetOverlay {
         seatedDockRect = nil
         seatedDockEdge = nil
         isSittingOnWindow = false
-        seatedWindowPID = nil
+        seatedWindowID = nil
         windowSitUntil = nil
         jumpState = nil
+        windowJumpState = nil
         isFallingAngry = false
         fallVelocity = 0
         angryUntil = nil
@@ -911,6 +962,29 @@ final class DesktopPetOverlay {
             return
         }
 
+        if var wJump = windowJumpState {
+            wJump.elapsed += Self.tickInterval
+            let t = min(1, wJump.elapsed / Self.jumpDuration)
+            let eased = t * (2 - t)
+            let arcHeight = max(46, abs(wJump.endY - wJump.startY) * 0.30)
+            mascotCenterX = wJump.startX + (wJump.endX - wJump.startX) * CGFloat(eased)
+            mascotBaseY = wJump.startY + (wJump.endY - wJump.startY) * CGFloat(eased)
+                + CGFloat(sin(t * .pi)) * arcHeight
+            if t >= 1 {
+                if let live = ActiveWindowTracker.window(withID: wJump.target.windowID) ?? ActiveWindowTracker.frontmostWindow(preferredScreen: currentScreen) {
+                    let seat = windowSeatPosition(for: live, preferredX: wJump.endX)
+                    seatImmediatelyOnWindow(target: live, seat: seat)
+                } else {
+                    windowJumpState = nil
+                    dropFromWindowToFloor(floorY: floorY)
+                }
+            } else {
+                windowJumpState = wJump
+                syncPanelFrame()
+            }
+            return
+        }
+
         if isSittingOnDock {
             if reminders.activePrompt != nil || monitor.activePopup != nil {
                 state.overrideActivity = .asking
@@ -939,18 +1013,24 @@ final class DesktopPetOverlay {
 
         if isSittingOnWindow {
             let now = Date()
-            if let until = windowSitUntil, now >= until {
+            if !Preferences.mascotSitOnActiveWindow, let until = windowSitUntil, now >= until {
                 dropFromWindowToFloor(floorY: floorY)
                 return
             }
             if now >= nextWindowCheckAt {
                 nextWindowCheckAt = now.addingTimeInterval(0.25)
-                if let target = ActiveWindowTracker.frontmostWindow(), target.pid == seatedWindowPID {
+                if Preferences.mascotSitOnActiveWindow,
+                   let front = ActiveWindowTracker.frontmostWindow(preferredScreen: currentScreen),
+                   front.windowID != seatedWindowID {
+                    sitOnActiveWindow(animated: true, target: front)
+                    return
+                }
+                if let winID = seatedWindowID, let target = ActiveWindowTracker.window(withID: winID) {
                     currentScreen = target.screen
-                    let minWindowX = target.frame.minX + 44
-                    let maxWindowX = max(minWindowX, target.frame.maxX - 44)
-                    mascotCenterX = min(max(mascotCenterX, minWindowX), maxWindowX)
-                    mascotBaseY = target.frame.maxY - 6
+                    let seat = windowSeatPosition(for: target, preferredX: mascotCenterX)
+                    mascotCenterX = seat.x
+                    mascotBaseY = seat.baseY
+                    panel?.level = seat.useStatusBarLevel ? .statusBar : .floating
                     syncPanelFrame()
                 } else {
                     dropFromWindowToFloor(floorY: floorY)
@@ -1086,6 +1166,15 @@ final class DesktopPetOverlay {
             return
         }
 
+        if Preferences.mascotSitOnActiveWindow && Date() >= nextWindowSitAllowed && monitor.activity == .walking {
+            if let target = ActiveWindowTracker.frontmostWindow(preferredScreen: screen) {
+                nextWindowSitAllowed = Date().addingTimeInterval(4.0)
+                sitOnActiveWindow(animated: true, target: target)
+                return
+            }
+            nextWindowSitAllowed = Date().addingTimeInterval(1.5)
+        }
+
         if Preferences.desktopPetStayStill || Preferences.reduceMotion {
             state.overrideActivity = monitor.activity == .walking ? .idle : nil
             return
@@ -1125,14 +1214,6 @@ final class DesktopPetOverlay {
         }
         state.facingLeft = direction < 0
 
-        if Preferences.mascotSitOnActiveWindow && ActiveWindowTracker.isTrusted && now >= nextWindowSitAllowed {
-            if let target = ActiveWindowTracker.frontmostWindow(), target.screen == screen {
-                nextWindowSitAllowed = now.addingTimeInterval(45)
-                sitOnActiveWindow(animated: true)
-                return
-            }
-        }
-
         if now >= nextDockSitAllowed,
            let anchor = dockAnchorProvider(),
            anchor.screen == screen {
@@ -1162,9 +1243,10 @@ final class DesktopPetOverlay {
 
     private func dropFromWindowToFloor(floorY: CGFloat) {
         isSittingOnWindow = false
-        seatedWindowPID = nil
+        seatedWindowID = nil
         windowSitUntil = nil
-        nextWindowSitAllowed = Date().addingTimeInterval(45)
+        windowJumpState = nil
+        nextWindowSitAllowed = Date().addingTimeInterval(20)
         panel?.level = .floating
         if mascotBaseY > floorY + 34 {
             isParachuting = true
@@ -1360,9 +1442,10 @@ final class DesktopPetOverlay {
             self.seatedDockRect = nil
             self.seatedDockEdge = nil
             self.isSittingOnWindow = false
-            self.seatedWindowPID = nil
+            self.seatedWindowID = nil
             self.windowSitUntil = nil
             self.jumpState = nil
+            self.windowJumpState = nil
             self.isFallingAngry = false
             self.angryUntil = nil
             self.shootingUntil = nil
@@ -1405,13 +1488,14 @@ final class DesktopPetOverlay {
             let nearDock = !nearTop && anchor.map {
                 $0.edge != .top && $0.screen == hovered && $0.railRect.insetBy(dx: -36, dy: -36).contains(mousePoint)
             } ?? false
+            let hoveredWindow = (!nearTop && !nearDock) ? ActiveWindowTracker.windowUnderTopEdge(point: mousePoint) : nil
             let switchedScreen = hovered != nil && hovered != self.currentScreen && NSScreen.screens.count > 1
 
             self.state.dragWillHang = nearTop
-            self.state.dragWillSit = nearDock
+            self.state.dragWillSit = nearDock || hoveredWindow != nil
             if nearTop {
                 self.state.overrideActivity = .hanging
-            } else if nearDock {
+            } else if nearDock || hoveredWindow != nil {
                 self.state.overrideActivity = .sitting
             } else {
                 self.state.overrideActivity = nil
@@ -1423,6 +1507,8 @@ final class DesktopPetOverlay {
                     : L("Hang at top")
             } else if nearDock {
                 self.state.dragTargetLabel = L("Sit on status dock")
+            } else if let hoveredWindow {
+                self.state.dragTargetLabel = L("Sit on %@", hoveredWindow.appName)
             } else if switchedScreen, let hovered {
                 self.state.dragTargetLabel = L("Drop on %@", hovered.localizedName)
             } else {
@@ -1465,6 +1551,16 @@ final class DesktopPetOverlay {
                 self.currentScreen = dropScreen
                 Preferences.desktopPetScreenName = dropScreen.localizedName
                 self.seatImmediately(on: anchor, seat: seat)
+                if switchedScreen && !self.subagentWindows.isEmpty {
+                    self.repositionSubagents(on: dropScreen)
+                }
+                return
+            }
+
+            if let targetWindow = ActiveWindowTracker.windowUnderTopEdge(point: mousePoint) {
+                self.draggedOffDock = false
+                let seat = self.windowSeatPosition(for: targetWindow, preferredX: self.mascotCenterX)
+                self.seatImmediatelyOnWindow(target: targetWindow, seat: seat)
                 if switchedScreen && !self.subagentWindows.isEmpty {
                     self.repositionSubagents(on: dropScreen)
                 }
@@ -1713,7 +1809,16 @@ final class DesktopPetOverlay {
             onDemoAngry: { [weak self] in self?.triggerAngryReaction() },
             onDemoShoot: { [weak self] in self?.triggerShootingRampage() },
             onDemoDance: { [weak self] in self?.previewPose(.dancing) },
-            onSitWindow: { [weak self] in self?.sitOnActiveWindow(animated: true) },
+            onSitWindow: { [weak self] in
+                guard let self else { return }
+                if self.isSittingOnWindow {
+                    if let screen = self.currentScreen ?? self.targetScreen {
+                        self.dropFromWindowToFloor(floorY: self.baselineY(on: screen))
+                    }
+                } else {
+                    self.sitOnActiveWindow(animated: true)
+                }
+            },
             onDemoSweat: { [weak self] in self?.previewPose(.sweating) },
             onDemoSleep: { [weak self] in self?.previewPose(.sleeping) },
             onDemoDizzy: { [weak self] in self?.previewPose(.dizzy) },
@@ -1820,13 +1925,12 @@ final class DesktopPetOverlay {
             menu.addItem(sitItem)
         }
 
-        if Preferences.mascotSitOnActiveWindow && ActiveWindowTracker.isTrusted {
-            let windowSitItem = NSMenuItem(title: L("Sit on active window"),
-                                           action: #selector(PetMenuTarget.sitOnWindow),
-                                           keyEquivalent: "")
-            windowSitItem.target = target
-            menu.addItem(windowSitItem)
-        }
+        let windowSitTitle = isSittingOnWindow ? L("Drop from window") : L("Sit on active window")
+        let windowSitItem = NSMenuItem(title: windowSitTitle,
+                                       action: #selector(PetMenuTarget.sitOnWindow),
+                                       keyEquivalent: "")
+        windowSitItem.target = target
+        menu.addItem(windowSitItem)
 
         let timerParent = NSMenuItem(title: L("Hang timer"), action: nil, keyEquivalent: "")
         let timerMenu = NSMenu()

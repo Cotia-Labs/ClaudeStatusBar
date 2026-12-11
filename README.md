@@ -194,8 +194,9 @@ mais) e 10 estilos prontos.
     WhatsApp, etc.) durante o foco ativo e alerta com pose/laser de atenção.
   - **Modo música**: coloca fones e dança automaticamente quando Spotify ou
     Apple Music está tocando.
-  - **Sentar na janela ativa**: com Accessibility opcional, o mascote pula e
-    senta no topo da janela do app em foco.
+  - **Sentar na janela ativa**: sem precisar de permissão de Acessibilidade, o
+    mascote pula e acompanha a borda superior/barra de abas da janela em foco
+    (inclusive janelas maximizadas ou ao arrastar e soltar nele).
   - **Tamanho & velocidade + XP/Streak**: escolha escala (`Pequeno`, `Normal`,
     `Grande`) e velocidade (`Calmo`, `Normal`, `Agitado`), acumulando XP, nível
     e sequência de 7 dias ao concluir Pomodoros e lembretes.
