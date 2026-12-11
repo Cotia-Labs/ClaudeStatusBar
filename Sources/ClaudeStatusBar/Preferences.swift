@@ -96,6 +96,14 @@ enum Preferences {
     private static let pomodoroFocusMinutesKey = "pomodoroFocusMinutes"
     private static let pomodoroBreakMinutesKey = "pomodoroBreakMinutes"
     private static let globalHotKeyBindingsKey = "globalHotKeyBindings"
+    private static let mascotScaleKey = "mascotScale"
+    private static let mascotWalkSpeedKey = "mascotWalkSpeed"
+    private static let mascotMusicModeKey = "mascotMusicMode"
+    private static let distractionGuardEnabledKey = "distractionGuardEnabled"
+    private static let distractionAppsRawKey = "distractionAppsRaw"
+    private static let mascotSitOnActiveWindowKey = "mascotSitOnActiveWindow"
+    private static let mascotProgressDataKey = "mascotProgressData"
+    private static let mascotSavedLooksKey = "mascotSavedLooksData"
     private static let mascotBodyColorKey = "mascotBodyColor"
     private static let mascotHatKey = "mascotHat"
     private static let mascotHatColorKey = "mascotHatColor"
@@ -356,6 +364,82 @@ enum Preferences {
 
     static func resetHotKeyBindings() {
         UserDefaults.standard.removeObject(forKey: globalHotKeyBindingsKey)
+    }
+
+    static var allHotKeyBindingsForBackup: [String: HotKeyBinding] {
+        get { allHotKeyBindings }
+        set { allHotKeyBindings = newValue }
+    }
+
+    /// Escala visual do mascote na tela (Pequeno / Normal / Grande).
+    static var mascotScale: MascotScale {
+        get {
+            UserDefaults.standard.string(forKey: mascotScaleKey)
+                .flatMap(MascotScale.init(rawValue:)) ?? .normal
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: mascotScaleKey) }
+    }
+
+    /// Velocidade de caminhada do mascote pela tela.
+    static var mascotWalkSpeed: MascotWalkSpeed {
+        get {
+            UserDefaults.standard.string(forKey: mascotWalkSpeedKey)
+                .flatMap(MascotWalkSpeed.init(rawValue:)) ?? .normal
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: mascotWalkSpeedKey) }
+    }
+
+    /// Faz o mascote dançar com fones quando Spotify ou Apple Music está tocando.
+    static var mascotMusicMode: Bool {
+        get { UserDefaults.standard.object(forKey: mascotMusicModeKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: mascotMusicModeKey) }
+    }
+
+    /// Alerta quando um app da lista de distrações é aberto durante o modo foco Pomodoro.
+    static var distractionGuardEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: distractionGuardEnabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: distractionGuardEnabledKey) }
+    }
+
+    static var distractionAppsRaw: String {
+        get {
+            UserDefaults.standard.string(forKey: distractionAppsRawKey)
+                ?? "Discord, Slack, WhatsApp, Telegram, Messages, TV"
+        }
+        set { UserDefaults.standard.set(newValue, forKey: distractionAppsRawKey) }
+    }
+
+    static var distractionAppsList: [String] {
+        distractionAppsRaw
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Permite que o mascote pule e sente na borda superior da janela em foco (usa Accessibility).
+    static var mascotSitOnActiveWindow: Bool {
+        get { UserDefaults.standard.object(forKey: mascotSitOnActiveWindowKey) as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: mascotSitOnActiveWindowKey) }
+    }
+
+    static var mascotProgressData: Data? {
+        get { UserDefaults.standard.data(forKey: mascotProgressDataKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mascotProgressDataKey) }
+    }
+
+    static var savedMascotLooks: [SavedMascotLook] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: mascotSavedLooksKey),
+                  let decoded = try? JSONDecoder().decode([SavedMascotLook].self, from: data) else {
+                return []
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: mascotSavedLooksKey)
+            }
+        }
     }
 
     /// Personalização salva do mascote (cor do corpo, chapéu/acessório e óculos).

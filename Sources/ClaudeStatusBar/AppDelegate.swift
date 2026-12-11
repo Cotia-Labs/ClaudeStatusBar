@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let activityMonitor = ClaudeActivityMonitor()
     private let reminderStore = MascotReminderStore()
     private let pomodoro = PomodoroManager()
+    private let musicMonitor = MusicPlaybackMonitor()
+    private let distractionGuard = PomodoroDistractionGuard()
+    private let progressStore = MascotProgressStore()
     private var notch: NotchOverlay!
     private var sideDock: SideDockOverlay!
     private var desktopPet: DesktopPetOverlay!
@@ -80,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.store.sendNotification(title: title, body: body)
         }
         reminderStore.onReminderCompleted = { [weak self] in
+            self?.progressStore.recordReminderCompleted()
             self?.desktopPet.playCelebrationBurst()
         }
         remindersController = MascotRemindersController(store: reminderStore)
@@ -106,8 +110,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pomodoro.onNotify = { [weak self] title, body in
             self?.store.sendNotification(title: title, body: body)
         }
-        pomodoro.onPhaseCompleted = { [weak self] _ in
+        pomodoro.onPhaseCompleted = { [weak self] phase in
+            if phase == .focus {
+                self?.progressStore.recordPomodoroFocus()
+            }
             self?.desktopPet.playCelebrationBurst()
+        }
+
+        activityMonitor.$activity
+            .receive(on: RunLoop.main)
+            .sink { [weak self] newActivity in
+                if newActivity == .celebrating {
+                    self?.progressStore.recordCodingSession()
+                }
+            }
+            .store(in: &cancellables)
+
+        distractionGuard.isFocusActive = { [weak self] in
+            guard let self else { return false }
+            return self.pomodoro.isActive && self.pomodoro.phase == .focus && !self.pomodoro.isPaused
+        }
+        distractionGuard.onDistraction = { [weak self] appName in
+            self?.setDesktopPetVisible(true)
+            self?.desktopPet.triggerDistractionWarning(appName: appName)
         }
 
         desktopPet = DesktopPetOverlay(
@@ -115,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             reminders: reminderStore,
             memory: memory,
             pomodoro: pomodoro,
+            music: musicMonitor,
             dockAnchorProvider: { [weak self] in self?.sideDock.currentAnchor },
             onOpenCustomizer: { [weak self] in self?.openMascotCustomizer() },
             onOpenReminders: { [weak self] in self?.openMascotReminders() },
@@ -126,10 +152,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         customizer = MascotCustomizerController(
             monitor: activityMonitor,
             pomodoro: pomodoro,
+            progress: progressStore,
             onAppearanceChange: { [weak self] in self?.desktopPet.refreshAppearance() },
+            onMovementStyleChange: { [weak self] in self?.desktopPet.refreshAppearance() },
             onParachuteTest: { [weak self] in self?.desktopPet.triggerParachuteDrop() },
             onHangTest: { [weak self] in self?.desktopPet.hangAtTop(countdownNow: true) },
             onSitTest: { [weak self] in self?.desktopPet.sitOnDock(animated: true) },
+            onPerchWindowTest: { [weak self] in self?.desktopPet.sitOnActiveWindow(animated: true) },
             onAngryTest: { [weak self] in self?.desktopPet.triggerAngryReaction() },
             onShootTest: { [weak self] in self?.desktopPet.triggerShootingRampage() },
             onStayStillChange: { [weak self] in self?.desktopPet.syncStayStillPreference() },
@@ -139,6 +168,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onEnsurePetVisible: { [weak self] in self?.setDesktopPetVisible(true) },
             onHotKeysChanged: { [weak self] in self?.hotKeyManager.reload() },
             onSuspendHotKeys: { [weak self] suspended in self?.hotKeyManager.setSuspended(suspended) },
+            onSettingsImported: { [weak self] in
+                self?.reminderStore.reloadFromPreferences()
+                self?.progressStore.reloadFromPreferences()
+                self?.hotKeyManager.reload()
+                self?.desktopPet.refreshAppearance()
+                self?.desktopPet.syncStayStillPreference()
+                self?.desktopPet.updateHangDuration(Preferences.desktopPetHangDuration)
+            },
             onToggleHooks: { [weak self] in self?.toggleClaudeHooksAction() ?? ClaudeHooksInstaller.isInstalled }
         )
 

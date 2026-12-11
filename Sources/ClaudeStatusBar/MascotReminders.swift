@@ -205,6 +205,13 @@ final class MascotReminderStore: ObservableObject {
         timer?.tolerance = 0.25
     }
 
+    func reloadFromPreferences() {
+        load()
+        if let active = activePrompt, !reminders.contains(where: { $0.id == active.id }) {
+            activePrompt = nil
+        }
+    }
+
     private func load() {
         guard let data = Preferences.mascotRemindersData,
               let decoded = try? JSONDecoder().decode([MascotReminder].self, from: data) else {

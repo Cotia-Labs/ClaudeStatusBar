@@ -7,10 +7,13 @@ import SwiftUI
 final class MascotCustomizerController {
     private let monitor: ClaudeActivityMonitor
     private let pomodoro: PomodoroManager
+    private let progress: MascotProgressStore
     private let onAppearanceChange: () -> Void
+    private let onMovementStyleChange: () -> Void
     private let onParachuteTest: () -> Void
     private let onHangTest: () -> Void
     private let onSitTest: () -> Void
+    private let onPerchWindowTest: () -> Void
     private let onAngryTest: () -> Void
     private let onShootTest: () -> Void
     private let onStayStillChange: () -> Void
@@ -20,16 +23,20 @@ final class MascotCustomizerController {
     private let onEnsurePetVisible: () -> Void
     private let onHotKeysChanged: () -> Void
     private let onSuspendHotKeys: (Bool) -> Void
+    private let onSettingsImported: () -> Void
     private let onToggleHooks: () -> Bool
 
     private var window: NSWindow?
 
     init(monitor: ClaudeActivityMonitor,
          pomodoro: PomodoroManager,
+         progress: MascotProgressStore,
          onAppearanceChange: @escaping () -> Void,
+         onMovementStyleChange: @escaping () -> Void,
          onParachuteTest: @escaping () -> Void,
          onHangTest: @escaping () -> Void,
          onSitTest: @escaping () -> Void,
+         onPerchWindowTest: @escaping () -> Void,
          onAngryTest: @escaping () -> Void,
          onShootTest: @escaping () -> Void,
          onStayStillChange: @escaping () -> Void,
@@ -39,13 +46,17 @@ final class MascotCustomizerController {
          onEnsurePetVisible: @escaping () -> Void,
          onHotKeysChanged: @escaping () -> Void,
          onSuspendHotKeys: @escaping (Bool) -> Void,
+         onSettingsImported: @escaping () -> Void,
          onToggleHooks: @escaping () -> Bool) {
         self.monitor = monitor
         self.pomodoro = pomodoro
+        self.progress = progress
         self.onAppearanceChange = onAppearanceChange
+        self.onMovementStyleChange = onMovementStyleChange
         self.onParachuteTest = onParachuteTest
         self.onHangTest = onHangTest
         self.onSitTest = onSitTest
+        self.onPerchWindowTest = onPerchWindowTest
         self.onAngryTest = onAngryTest
         self.onShootTest = onShootTest
         self.onStayStillChange = onStayStillChange
@@ -55,6 +66,7 @@ final class MascotCustomizerController {
         self.onEnsurePetVisible = onEnsurePetVisible
         self.onHotKeysChanged = onHotKeysChanged
         self.onSuspendHotKeys = onSuspendHotKeys
+        self.onSettingsImported = onSettingsImported
         self.onToggleHooks = onToggleHooks
     }
 
@@ -68,10 +80,13 @@ final class MascotCustomizerController {
         let view = MascotCustomizerView(
             monitor: monitor,
             pomodoro: pomodoro,
+            progress: progress,
             onAppearanceChange: onAppearanceChange,
+            onMovementStyleChange: onMovementStyleChange,
             onParachuteTest: onParachuteTest,
             onHangTest: onHangTest,
             onSitTest: onSitTest,
+            onPerchWindowTest: onPerchWindowTest,
             onAngryTest: onAngryTest,
             onShootTest: onShootTest,
             onStayStillChange: onStayStillChange,
@@ -81,6 +96,7 @@ final class MascotCustomizerController {
             onEnsurePetVisible: onEnsurePetVisible,
             onHotKeysChanged: onHotKeysChanged,
             onSuspendHotKeys: onSuspendHotKeys,
+            onSettingsImported: onSettingsImported,
             onToggleHooks: onToggleHooks
         )
         let controller = NSHostingController(rootView: view)
@@ -168,10 +184,13 @@ private struct AnimationPoseItem: Identifiable {
 private struct MascotCustomizerView: View {
     @ObservedObject var monitor: ClaudeActivityMonitor
     @ObservedObject var pomodoro: PomodoroManager
+    @ObservedObject var progress: MascotProgressStore
     var onAppearanceChange: () -> Void
+    var onMovementStyleChange: () -> Void
     var onParachuteTest: () -> Void
     var onHangTest: () -> Void
     var onSitTest: () -> Void
+    var onPerchWindowTest: () -> Void
     var onAngryTest: () -> Void
     var onShootTest: () -> Void
     var onStayStillChange: () -> Void
@@ -181,6 +200,7 @@ private struct MascotCustomizerView: View {
     var onEnsurePetVisible: () -> Void
     var onHotKeysChanged: () -> Void
     var onSuspendHotKeys: (Bool) -> Void
+    var onSettingsImported: () -> Void
     var onToggleHooks: () -> Bool
 
     @State private var appearance = Preferences.mascotAppearance
@@ -190,16 +210,26 @@ private struct MascotCustomizerView: View {
     @State private var activeTab: CustomizerTab = .style
 
     @State private var stayStill = Preferences.desktopPetStayStill
+    @State private var mascotScale = Preferences.mascotScale
+    @State private var walkSpeed = Preferences.mascotWalkSpeed
+    @State private var sitOnActiveWindow = Preferences.mascotSitOnActiveWindow
     @State private var hangDuration = Preferences.desktopPetHangDuration
     @State private var macReactions = Preferences.mascotHardwareReactions
     @State private var sleepIdleMinutes = Preferences.mascotSleepIdleMinutes
+    @State private var musicMode = Preferences.mascotMusicMode
     @State private var mascotSounds = Preferences.mascotSoundsEnabled
     @State private var focusMinutes = Preferences.pomodoroFocusMinutes
     @State private var breakMinutes = Preferences.pomodoroBreakMinutes
+    @State private var distractionGuard = Preferences.distractionGuardEnabled
+    @State private var distractionApps = Preferences.distractionAppsRaw
     @State private var hooksConnected = ClaudeHooksInstaller.isInstalled
     @State private var hotKeyBindings: [HotKeyAction: HotKeyBinding] = Dictionary(
         uniqueKeysWithValues: HotKeyAction.allCases.map { ($0, Preferences.hotKeyBinding(for: $0)) }
     )
+    @State private var savedLooks = Preferences.savedMascotLooks
+    @State private var isAddingLook = false
+    @State private var newLookName = ""
+    @State private var backupNotice: (text: String, isError: Bool)?
     @State private var recordingAction: HotKeyAction?
     @State private var keyMonitor: Any?
 
@@ -228,7 +258,8 @@ private struct MascotCustomizerView: View {
         AnimationPoseItem(title: L("Pet"), symbol: "heart", activity: .petting),
         AnimationPoseItem(title: L("Dizzy"), symbol: "tornado", activity: .dizzy),
         AnimationPoseItem(title: L("Angry"), symbol: "bolt.fill", activity: .angry),
-        AnimationPoseItem(title: L("Shoot"), symbol: "scope", activity: .shooting)
+        AnimationPoseItem(title: L("Shoot"), symbol: "scope", activity: .shooting),
+        AnimationPoseItem(title: L("Dance"), symbol: "music.note", activity: .dancing)
     ]
 
     var body: some View {
@@ -256,12 +287,13 @@ private struct MascotCustomizerView: View {
     // MARK: - Coluna Esquerda (Palco ao Vivo)
 
     private var sidebarStage: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             sidebarHeader
             heroStageCanvas
             buildSummaryCard
+            LevelProgressPill(progress: progress)
             quickActionBar
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             sidebarFooter
         }
         .padding(.top, 36)
@@ -373,7 +405,7 @@ private struct MascotCustomizerView: View {
             }
             .padding(8)
         }
-        .frame(height: 196)
+        .frame(height: 174)
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.obsidianBorder, lineWidth: 0.75)
@@ -617,6 +649,76 @@ private struct MascotCustomizerView: View {
                     }
                 }
 
+                // Meus Looks (perfis salvos pelo usuário)
+                settingsGroupCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(L("My Looks"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.72))
+                            Spacer()
+                            Button {
+                                isAddingLook.toggle()
+                                newLookName = ""
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isAddingLook ? "xmark" : "plus")
+                                        .font(.system(size: 9, weight: .bold))
+                                    Text(isAddingLook ? L("Cancel") : L("Save current"))
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                                .foregroundColor(isAddingLook ? .white.opacity(0.65) : .claudeOrange)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if isAddingLook {
+                            HStack(spacing: 6) {
+                                TextField(L("Look name…"), text: $newLookName)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.92))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5.5)
+                                    .background(Color.black.opacity(0.35),
+                                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(Color.obsidianBorder, lineWidth: 0.75)
+                                    )
+                                    .onSubmit(saveCurrentLook)
+
+                                Button(action: saveCurrentLook) {
+                                    Text(L("Save"))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5.5)
+                                        .background(Color.claudeOrange, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if savedLooks.isEmpty && !isAddingLook {
+                            Text(L("Save your favorite combinations for 1-click switching"))
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.45))
+                        } else if !savedLooks.isEmpty {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 7) {
+                                ForEach(savedLooks) { look in
+                                    SavedLookChipButton(
+                                        look: look,
+                                        selected: appearance == look.appearance,
+                                        onSelect: { appearance = look.appearance },
+                                        onDelete: { deleteSavedLook(look) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Presets completos
                 settingsGroupCard {
                     VStack(alignment: .leading, spacing: 10) {
@@ -690,6 +792,50 @@ private struct MascotCustomizerView: View {
                         settingsDivider
 
                         settingsPickerRow(
+                            title: L("Mascot size"),
+                            subtitle: nil,
+                            options: MascotScale.allCases.map { ($0, $0.title) },
+                            isSelected: { mascotScale == $0 }
+                        ) { scale in
+                            mascotScale = scale
+                            Preferences.mascotScale = scale
+                            onMovementStyleChange()
+                        }
+
+                        settingsDivider
+
+                        settingsPickerRow(
+                            title: L("Walk speed"),
+                            subtitle: nil,
+                            options: MascotWalkSpeed.allCases.map { ($0, $0.title) },
+                            isSelected: { walkSpeed == $0 }
+                        ) { speed in
+                            walkSpeed = speed
+                            Preferences.mascotWalkSpeed = speed
+                        }
+
+                        settingsDivider
+
+                        settingsToggleRow(
+                            title: L("Sit on active window"),
+                            subtitle: sitOnActiveWindow && !ActiveWindowTracker.isTrusted
+                                ? L("Grant Accessibility permission in System Settings")
+                                : L("Perch on the top edge of your active window"),
+                            isOn: Binding(
+                                get: { sitOnActiveWindow },
+                                set: { newValue in
+                                    sitOnActiveWindow = newValue
+                                    Preferences.mascotSitOnActiveWindow = newValue
+                                    if newValue && !ActiveWindowTracker.isTrusted {
+                                        ActiveWindowTracker.requestPermission()
+                                    }
+                                }
+                            )
+                        )
+
+                        settingsDivider
+
+                        settingsPickerRow(
                             title: L("Top hang timer"),
                             subtitle: L("Countdown before parachute drop"),
                             stacked: true,
@@ -739,6 +885,21 @@ private struct MascotCustomizerView: View {
                         settingsDivider
 
                         settingsToggleRow(
+                            title: L("Music mode"),
+                            subtitle: L("Dance with headphones when Spotify or Apple Music plays"),
+                            isOn: Binding(
+                                get: { musicMode },
+                                set: { newValue in
+                                    musicMode = newValue
+                                    Preferences.mascotMusicMode = newValue
+                                    onMovementStyleChange()
+                                }
+                            )
+                        )
+
+                        settingsDivider
+
+                        settingsToggleRow(
                             title: L("Mascot sound effects"),
                             subtitle: L("Subtle system sounds for jumps, reminders & Pomodoro"),
                             isOn: Binding(
@@ -784,7 +945,52 @@ private struct MascotCustomizerView: View {
                             breakMinutes = minutes
                             Preferences.pomodoroBreakMinutes = minutes
                         }
+
+                        settingsDivider
+
+                        settingsToggleRow(
+                            title: L("Distraction guard"),
+                            subtitle: L("Alert when switching to watched apps during focus"),
+                            isOn: Binding(
+                                get: { distractionGuard },
+                                set: { newValue in
+                                    distractionGuard = newValue
+                                    Preferences.distractionGuardEnabled = newValue
+                                }
+                            )
+                        )
+
+                        if distractionGuard {
+                            settingsDivider
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(L("Watched apps (comma-separated)"))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.55))
+                                TextField("Discord, Slack, WhatsApp…", text: $distractionApps)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.92))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.35),
+                                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(Color.obsidianBorder, lineWidth: 0.75)
+                                    )
+                                    .onChange(of: distractionApps) { newValue in
+                                        Preferences.distractionAppsRaw = newValue
+                                    }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                        }
                     }
+                }
+
+                settingsSection(title: L("Progress & Focus Streak")) {
+                    ProgressStreakCard(progress: progress)
                 }
 
                 settingsSection(title: L("Integrations")) {
@@ -812,6 +1018,55 @@ private struct MascotCustomizerView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
+                }
+
+                settingsSection(title: L("Backup & Restore")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(L("Export or import looks, shortcuts, reminders and preferences as JSON"))
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.55))
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 8) {
+                            StudioSecondaryButton(title: L("Export JSON…"), symbol: "square.and.arrow.up") {
+                                switch SettingsBackupManager.exportWithPanel() {
+                                case .exported(let name):
+                                    backupNotice = (L("Exported %@", name), false)
+                                case .failed(let msg):
+                                    backupNotice = (msg, true)
+                                case .cancelled, .imported:
+                                    break
+                                }
+                            }
+
+                            StudioSecondaryButton(title: L("Import JSON…"), symbol: "square.and.arrow.down") {
+                                switch SettingsBackupManager.importWithPanel() {
+                                case .imported(let name):
+                                    syncFromPreferences()
+                                    onSettingsImported()
+                                    backupNotice = (L("Imported %@", name), false)
+                                case .failed(let msg):
+                                    backupNotice = (msg, true)
+                                case .cancelled, .exported:
+                                    break
+                                }
+                            }
+                        }
+
+                        if let notice = backupNotice {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(notice.isError ? Color.red : Color.antigravityMint)
+                                    .frame(width: 5.5, height: 5.5)
+                                Text(notice.text)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(notice.isError ? .red : .antigravityMint)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                    }
+                    .padding(12)
                 }
             }
             .padding(16)
@@ -1183,6 +1438,7 @@ private struct MascotCustomizerView: View {
         case .dizzy: return L("Dizzy")
         case .angry: return L("Angry")
         case .shooting: return L("Shoot")
+        case .dancing: return L("Dance")
         }
     }
 
@@ -1195,14 +1451,38 @@ private struct MascotCustomizerView: View {
     private func syncFromPreferences() {
         appearance = Preferences.mascotAppearance
         stayStill = Preferences.desktopPetStayStill
+        mascotScale = Preferences.mascotScale
+        walkSpeed = Preferences.mascotWalkSpeed
+        sitOnActiveWindow = Preferences.mascotSitOnActiveWindow
         hangDuration = Preferences.desktopPetHangDuration
         macReactions = Preferences.mascotHardwareReactions
         sleepIdleMinutes = Preferences.mascotSleepIdleMinutes
+        musicMode = Preferences.mascotMusicMode
         mascotSounds = Preferences.mascotSoundsEnabled
         focusMinutes = Preferences.pomodoroFocusMinutes
         breakMinutes = Preferences.pomodoroBreakMinutes
+        distractionGuard = Preferences.distractionGuardEnabled
+        distractionApps = Preferences.distractionAppsRaw
+        savedLooks = Preferences.savedMascotLooks
         hooksConnected = ClaudeHooksInstaller.isInstalled
         loadHotKeyBindings()
+    }
+
+    private func saveCurrentLook() {
+        let trimmed = newLookName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmed.isEmpty
+            ? L("Look %d", savedLooks.count + 1)
+            : trimmed
+        let newLook = SavedMascotLook(name: title, appearance: appearance)
+        savedLooks.insert(newLook, at: 0)
+        Preferences.savedMascotLooks = savedLooks
+        newLookName = ""
+        isAddingLook = false
+    }
+
+    private func deleteSavedLook(_ look: SavedMascotLook) {
+        savedLooks.removeAll { $0.id == look.id }
+        Preferences.savedMascotLooks = savedLooks
     }
 
     private func triggerPreview(_ activity: MascotActivity) {
@@ -1240,7 +1520,7 @@ private struct MascotCustomizerView: View {
                               detail: "DesktopPetOverlay.swift",
                               symbol: "doc.text",
                               accent: .sky)
-        case .focusing, .sleeping, .sweating, .petting, .dizzy, .lowBattery:
+        case .focusing, .sleeping, .sweating, .petting, .dizzy, .lowBattery, .dancing:
             onPreviewPose(activity)
         }
     }
@@ -1876,6 +2156,195 @@ private struct ShortcutResetLink: View {
                 .foregroundColor(isHovered ? .claudeOrange : .white.opacity(0.55))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct LevelProgressPill: View {
+    @ObservedObject var progress: MascotProgressStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(L("Lv. %d · %@", progress.level, progress.rankTitle))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if progress.snapshot.currentStreakDays > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 9))
+                            .foregroundColor(.memoryAmber)
+                        Text("\(progress.snapshot.currentStreakDays)d")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.memoryAmber)
+                    }
+                }
+
+                Text("\(progress.snapshot.totalXP) XP")
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(.white.opacity(0.5))
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.08))
+                    Capsule()
+                        .fill(Color.claudeOrange)
+                        .frame(width: max(6, geo.size.width * progress.levelProgress))
+                }
+            }
+            .frame(height: 4)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.obsidianInset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.obsidianBorder, lineWidth: 0.75)
+        )
+    }
+}
+
+private struct ProgressStreakCard: View {
+    @ObservedObject var progress: MascotProgressStore
+
+    var body: some View {
+        let days = progress.last7Days
+        let maxCount = max(1, days.map(\.count).max() ?? 1)
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                statPill(title: L("Pomodoros"),
+                         value: "\(progress.snapshot.pomodorosCompleted)",
+                         color: .claudeOrange)
+                statPill(title: L("Reminders done"),
+                         value: "\(progress.snapshot.remindersCompleted)",
+                         color: .antigravityMint)
+                statPill(title: L("Streak"),
+                         value: "\(progress.snapshot.currentStreakDays)d",
+                         color: .memoryAmber)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L("Last 7 days focus"))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.white.opacity(0.55))
+                    Spacer()
+                    Text("\(progress.snapshot.totalXP) / \(progress.nextLevelXP) XP")
+                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(.white.opacity(0.45))
+                }
+
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(days) { day in
+                        VStack(spacing: 3) {
+                            Spacer(minLength: 0)
+                            let fraction = CGFloat(day.count) / CGFloat(maxCount)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(day.count > 0
+                                      ? (day.isToday ? Color.claudeOrange : Color.claudeOrange.opacity(0.55))
+                                      : Color.white.opacity(0.08))
+                                .frame(height: day.count > 0 ? max(8, 28 * fraction) : 4)
+                            Text(day.label)
+                                .font(.system(size: 9, weight: day.isToday ? .bold : .medium, design: .rounded))
+                                .foregroundColor(day.isToday ? .white.opacity(0.88) : .white.opacity(0.42))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: 44)
+            }
+        }
+        .padding(12)
+    }
+
+    private func statPill(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(color)
+            Text(title)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(.white.opacity(0.55))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.obsidianBorder.opacity(0.7), lineWidth: 0.75)
+        )
+    }
+}
+
+private struct SavedLookChipButton: View {
+    let look: SavedMascotLook
+    let selected: Bool
+    let onSelect: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onSelect) {
+                HStack(spacing: 7) {
+                    HStack(spacing: -4) {
+                        Circle()
+                            .fill(look.appearance.bodyColor.color)
+                            .frame(width: 10, height: 10)
+                        Circle()
+                            .fill(look.appearance.hatColor.color)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 1))
+                    }
+
+                    Text(look.name)
+                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                        .foregroundColor(selected ? .white : .white.opacity(isHovered ? 0.94 : 0.78))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 2)
+                }
+            }
+            .buttonStyle(.plain)
+
+            if isHovered {
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.48))
+                }
+                .buttonStyle(.plain)
+                .help(L("Delete look"))
+            } else if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.claudeOrange)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6.5)
+        .background(
+            selected ? Color.claudeOrange.opacity(0.15) : (isHovered ? Color.white.opacity(0.08) : Color.white.opacity(0.04)),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(selected ? Color.claudeOrange : (isHovered ? Color.white.opacity(0.22) : Color.obsidianBorder),
+                        lineWidth: selected ? 1.1 : 0.75)
+        )
         .onHover { isHovered = $0 }
     }
 }

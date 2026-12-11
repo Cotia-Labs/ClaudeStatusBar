@@ -189,6 +189,19 @@ mais) e 10 estilos prontos.
   - **`⌥⌘P`** — Iniciar / pausar Pomodoro
   - **`⌥⌘M`** — Mostrar / ocultar mascote
   - **`⌥⌘S`** — Abrir Estúdio do Mascote
+- **Mascote Vivo & Gamificação** (em **Personalizar mascote… → Comportamento**):
+  - **Guardião do Pomodoro**: detecta apps de distração (Discord, Slack,
+    WhatsApp, etc.) durante o foco ativo e alerta com pose/laser de atenção.
+  - **Modo música**: coloca fones e dança automaticamente quando Spotify ou
+    Apple Music está tocando.
+  - **Sentar na janela ativa**: com Accessibility opcional, o mascote pula e
+    senta no topo da janela do app em foco.
+  - **Tamanho & velocidade + XP/Streak**: escolha escala (`Pequeno`, `Normal`,
+    `Grande`) e velocidade (`Calmo`, `Normal`, `Agitado`), acumulando XP, nível
+    e sequência de 7 dias ao concluir Pomodoros e lembretes.
+  - **Meus Looks & Backup JSON**: salve combinações personalizadas de visual
+    na aba **Aparência → Estilo** e exporte/importe toda a configuração (looks,
+    atalhos, lembretes e progresso) em **Comportamento → Backup & Restauração**.
 
 <p align="center">
   <img src="docs/notch.png" width="460" alt="A faixa no notch fechada, só com o mascote e 24%, e aberta, com a sessão em barras, o reset e a semana">
@@ -304,7 +317,8 @@ Intervalos disponíveis: 1 / 5 / 15 / 30 min (padrão 5 min).
 | `MascotStyle.swift` | Sprite pixel art modular em camadas, 10 cores, 15 chapéus, 8 óculos, 14 extras/veículos e mini-robôs subagentes |
 | `ClaudeActivityBridge.swift` | Ponte `--hook <Evento>` via `DistributedNotificationCenter`, `ClaudeActivityMonitor` e instalador seguro em `~/.claude/settings.json` |
 | `DesktopPetOverlay.swift` | Mascote caminhando na tela, interação com o dock (sentar / derrubar / bravo), topo com paraquedas, reações a hardware/cursor, balão popup e pool de subagentes |
-| `MascotCustomizerWindow.swift` | Estúdio do Mascote em UI obsidian com palco ao vivo, pré-visualizações de estados, toggles e conexão com hooks |
+| `MascotCustomizerWindow.swift` | Estúdio do Mascote em UI obsidian com palco ao vivo, comportamento, animações, atalhos e progresso |
+| `MascotLifeEngine.swift` | Escala/velocidade, monitor de música (Spotify/Apple Music), guardião de foco, `ActiveWindowTracker` e loja de XP/streak |
 | `MascotReminders.swift` | Loja e janela de lembretes parametrizados e recorrentes com perguntas proativas e recompensa |
 | `MascotSounds.swift` | Efeitos sonoros opcionais do mascote via `NSSound` |
 | `QuickAddAndPomodoro.swift` | Timer Pomodoro integrado, barra flutuante global de lembrete rápido e atalho `⌥⌘R` via Carbon |

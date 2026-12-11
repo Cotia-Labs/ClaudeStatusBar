@@ -42,6 +42,7 @@ final class DesktopPetOverlay {
     private let reminders: MascotReminderStore
     private let memory: MemoryMonitor
     private let pomodoro: PomodoroManager
+    private let music: MusicPlaybackMonitor
     private let dockAnchorProvider: () -> SideDockAnchor?
     private let onOpenCustomizer: () -> Void
     private let onOpenReminders: () -> Void
@@ -92,6 +93,11 @@ final class DesktopPetOverlay {
     private var nextShotAt: Date = .distantPast
     private var shotCounter = 0
     private var activeBolts: [LaserBolt] = []
+    private var isSittingOnWindow = false
+    private var seatedWindowPID: pid_t?
+    private var windowSitUntil: Date?
+    private var nextWindowSitAllowed = Date().addingTimeInterval(15)
+    private var nextWindowCheckAt = Date.distantPast
 
     // Pool de janelinhas para mini-robôs subagentes
     private var subagentWindows: [String: SubagentWindowEntry] = [:]
@@ -100,6 +106,7 @@ final class DesktopPetOverlay {
          reminders: MascotReminderStore,
          memory: MemoryMonitor,
          pomodoro: PomodoroManager,
+         music: MusicPlaybackMonitor,
          dockAnchorProvider: @escaping () -> SideDockAnchor?,
          onOpenCustomizer: @escaping () -> Void,
          onOpenReminders: @escaping () -> Void,
@@ -110,6 +117,7 @@ final class DesktopPetOverlay {
         self.reminders = reminders
         self.memory = memory
         self.pomodoro = pomodoro
+        self.music = music
         self.dockAnchorProvider = dockAnchorProvider
         self.onOpenCustomizer = onOpenCustomizer
         self.onOpenReminders = onOpenReminders
@@ -118,6 +126,7 @@ final class DesktopPetOverlay {
         self.onHidePet = onHidePet
 
         state.appearance = Preferences.mascotAppearance
+        state.scale = Preferences.mascotScale
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -175,6 +184,13 @@ final class DesktopPetOverlay {
                 self?.syncPanelFrame()
             }
             .store(in: &cancellables)
+
+        music.$isPlaying
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.syncPanelFrame()
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: Ciclo de vida
@@ -193,6 +209,7 @@ final class DesktopPetOverlay {
 
         currentScreen = screen
         state.appearance = Preferences.mascotAppearance
+        state.scale = Preferences.mascotScale
         let visible = screen.visibleFrame
         let minX = visible.minX + 64
         let maxX = max(minX, visible.maxX - 64)
@@ -213,6 +230,8 @@ final class DesktopPetOverlay {
 
     func refreshAppearance() {
         state.appearance = Preferences.mascotAppearance
+        state.scale = Preferences.mascotScale
+        syncPanelFrame()
     }
 
     func syncStayStillPreference() {
@@ -578,11 +597,65 @@ final class DesktopPetOverlay {
         syncPanelFrame()
     }
 
+    func triggerDistractionWarning(appName: String) {
+        cancelHoverNow()
+        celebrationUntil = nil
+        clearDockSitAndAngry()
+        state.angryMessage = L("Hey! Back to focus! (%@) 🎯", appName)
+        MascotSoundEffect.play(.angry)
+        if Preferences.reduceMotion {
+            angryUntil = Date().addingTimeInterval(3.5)
+            state.overrideActivity = .angry
+            syncPanelFrame()
+        } else {
+            shootingUntil = Date().addingTimeInterval(1.4)
+            nextShotAt = .distantPast
+            shotCounter = 0
+            state.overrideActivity = .shooting
+            syncPanelFrame()
+            startPhysics()
+        }
+    }
+
+    func sitOnActiveWindow(animated: Bool = true) {
+        guard Preferences.showDesktopPet else { return }
+        guard let target = ActiveWindowTracker.frontmostWindow() else { return }
+        cancelHoverNow()
+        celebrationUntil = nil
+        clearDockSitAndAngry()
+        isHanging = false
+        state.isHanging = false
+        hangReleaseDate = nil
+        state.hangCountdown = nil
+
+        currentScreen = target.screen
+        Preferences.desktopPetScreenName = target.screen.localizedName
+        panel = panel ?? makePanel()
+
+        let minWindowX = target.frame.minX + 44
+        let maxWindowX = max(minWindowX, target.frame.maxX - 44)
+        mascotCenterX = min(max(target.frame.midX, minWindowX), maxWindowX)
+        mascotBaseY = target.frame.maxY - 6
+        isSittingOnWindow = true
+        seatedWindowPID = target.pid
+        windowSitUntil = Date().addingTimeInterval(90)
+        nextWindowCheckAt = Date().addingTimeInterval(0.25)
+        state.overrideActivity = .sitting
+        if animated { MascotSoundEffect.play(.jump) }
+        panel?.level = .floating
+        syncPanelFrame()
+        panel?.orderFrontRegardless()
+        startPhysics()
+    }
+
     private func clearDockSitAndAngry() {
         isSittingOnDock = false
         sitUntil = nil
         seatedDockRect = nil
         seatedDockEdge = nil
+        isSittingOnWindow = false
+        seatedWindowPID = nil
+        windowSitUntil = nil
         jumpState = nil
         isFallingAngry = false
         fallVelocity = 0
@@ -864,6 +937,34 @@ final class DesktopPetOverlay {
             return
         }
 
+        if isSittingOnWindow {
+            let now = Date()
+            if let until = windowSitUntil, now >= until {
+                dropFromWindowToFloor(floorY: floorY)
+                return
+            }
+            if now >= nextWindowCheckAt {
+                nextWindowCheckAt = now.addingTimeInterval(0.25)
+                if let target = ActiveWindowTracker.frontmostWindow(), target.pid == seatedWindowPID {
+                    currentScreen = target.screen
+                    let minWindowX = target.frame.minX + 44
+                    let maxWindowX = max(minWindowX, target.frame.maxX - 44)
+                    mascotCenterX = min(max(mascotCenterX, minWindowX), maxWindowX)
+                    mascotBaseY = target.frame.maxY - 6
+                    syncPanelFrame()
+                } else {
+                    dropFromWindowToFloor(floorY: floorY)
+                    return
+                }
+            }
+            if reminders.activePrompt != nil || monitor.activePopup != nil {
+                state.overrideActivity = .asking
+            } else if state.overrideActivity != .sitting {
+                state.overrideActivity = .sitting
+            }
+            return
+        }
+
         if isHanging {
             if state.overrideActivity != .hanging {
                 state.overrideActivity = .hanging
@@ -978,6 +1079,13 @@ final class DesktopPetOverlay {
             }
         }
 
+        if Preferences.mascotMusicMode && music.isPlaying && monitor.activity == .walking {
+            if state.overrideActivity != .dancing {
+                state.overrideActivity = .dancing
+            }
+            return
+        }
+
         if Preferences.desktopPetStayStill || Preferences.reduceMotion {
             state.overrideActivity = monitor.activity == .walking ? .idle : nil
             return
@@ -1006,7 +1114,7 @@ final class DesktopPetOverlay {
         }
 
         state.overrideActivity = .walking
-        let speed = Self.walkSpeed * state.appearance.extra.walkSpeedMultiplier
+        let speed = Preferences.mascotWalkSpeed.pointsPerSecond * state.appearance.extra.walkSpeedMultiplier
         mascotCenterX += direction * speed * CGFloat(Self.tickInterval)
         if mascotCenterX <= minX {
             mascotCenterX = minX
@@ -1016,6 +1124,14 @@ final class DesktopPetOverlay {
             direction = -1
         }
         state.facingLeft = direction < 0
+
+        if Preferences.mascotSitOnActiveWindow && ActiveWindowTracker.isTrusted && now >= nextWindowSitAllowed {
+            if let target = ActiveWindowTracker.frontmostWindow(), target.screen == screen {
+                nextWindowSitAllowed = now.addingTimeInterval(45)
+                sitOnActiveWindow(animated: true)
+                return
+            }
+        }
 
         if now >= nextDockSitAllowed,
            let anchor = dockAnchorProvider(),
@@ -1044,6 +1160,23 @@ final class DesktopPetOverlay {
         syncPanelFrame()
     }
 
+    private func dropFromWindowToFloor(floorY: CGFloat) {
+        isSittingOnWindow = false
+        seatedWindowPID = nil
+        windowSitUntil = nil
+        nextWindowSitAllowed = Date().addingTimeInterval(45)
+        panel?.level = .floating
+        if mascotBaseY > floorY + 34 {
+            isParachuting = true
+            parachutePhase = 0
+            state.overrideActivity = .parachuting
+        } else {
+            mascotBaseY = floorY
+            state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
+        }
+        syncPanelFrame()
+    }
+
     private func hardwareReaction() -> MascotActivity? {
         if Preferences.mascotSleepIdleMinutes > 0 {
             let idleThreshold = TimeInterval(Preferences.mascotSleepIdleMinutes * 60)
@@ -1063,7 +1196,7 @@ final class DesktopPetOverlay {
 
     private func syncPanelFrame() {
         guard let panel else { return }
-        let size: NSSize
+        var size: NSSize
         if monitor.activePopup != nil
             || reminders.activePrompt != nil
             || (state.isHoveringTasks && !reminders.pendingReminders.isEmpty) {
@@ -1076,6 +1209,13 @@ final class DesktopPetOverlay {
             size = Self.statusSize
         } else {
             size = Self.compactSize
+        }
+
+        if Preferences.mascotScale == .large {
+            size.height += 22
+            if size.width <= Self.compactSize.width {
+                size.width += 24
+            }
         }
 
         var originX = round(mascotCenterX - size.width / 2)
@@ -1219,6 +1359,9 @@ final class DesktopPetOverlay {
             self.sitUntil = nil
             self.seatedDockRect = nil
             self.seatedDockEdge = nil
+            self.isSittingOnWindow = false
+            self.seatedWindowPID = nil
+            self.windowSitUntil = nil
             self.jumpState = nil
             self.isFallingAngry = false
             self.angryUntil = nil
@@ -1569,6 +1712,8 @@ final class DesktopPetOverlay {
             },
             onDemoAngry: { [weak self] in self?.triggerAngryReaction() },
             onDemoShoot: { [weak self] in self?.triggerShootingRampage() },
+            onDemoDance: { [weak self] in self?.previewPose(.dancing) },
+            onSitWindow: { [weak self] in self?.sitOnActiveWindow(animated: true) },
             onDemoSweat: { [weak self] in self?.previewPose(.sweating) },
             onDemoSleep: { [weak self] in self?.previewPose(.sleeping) },
             onDemoDizzy: { [weak self] in self?.previewPose(.dizzy) },
@@ -1675,6 +1820,14 @@ final class DesktopPetOverlay {
             menu.addItem(sitItem)
         }
 
+        if Preferences.mascotSitOnActiveWindow && ActiveWindowTracker.isTrusted {
+            let windowSitItem = NSMenuItem(title: L("Sit on active window"),
+                                           action: #selector(PetMenuTarget.sitOnWindow),
+                                           keyEquivalent: "")
+            windowSitItem.target = target
+            menu.addItem(windowSitItem)
+        }
+
         let timerParent = NSMenuItem(title: L("Hang timer"), action: nil, keyEquivalent: "")
         let timerMenu = NSMenu()
         let currentDuration = Preferences.desktopPetHangDuration
@@ -1730,6 +1883,7 @@ final class DesktopPetOverlay {
             (L("Sit on status dock"), #selector(PetMenuTarget.toggleSitDock)),
             (L("Angry reaction"), #selector(PetMenuTarget.demoAngry)),
             (L("Shoot"), #selector(PetMenuTarget.demoShoot)),
+            (L("Dance"), #selector(PetMenuTarget.demoDance)),
             (L("Sweating"), #selector(PetMenuTarget.demoSweat)),
             (L("Sleeping"), #selector(PetMenuTarget.demoSleep)),
             (L("Petting"), #selector(PetMenuTarget.demoPetting)),
@@ -1787,6 +1941,8 @@ private final class PetMenuTarget: NSObject {
     let onToggleSitDock: () -> Void
     let onDemoAngry: () -> Void
     let onDemoShoot: () -> Void
+    let onDemoDance: () -> Void
+    let onSitWindow: () -> Void
     let onDemoSweat: () -> Void
     let onDemoSleep: () -> Void
     let onDemoDizzy: () -> Void
@@ -1817,6 +1973,8 @@ private final class PetMenuTarget: NSObject {
          onToggleSitDock: @escaping () -> Void,
          onDemoAngry: @escaping () -> Void,
          onDemoShoot: @escaping () -> Void,
+         onDemoDance: @escaping () -> Void,
+         onSitWindow: @escaping () -> Void,
          onDemoSweat: @escaping () -> Void,
          onDemoSleep: @escaping () -> Void,
          onDemoDizzy: @escaping () -> Void,
@@ -1846,6 +2004,8 @@ private final class PetMenuTarget: NSObject {
         self.onToggleSitDock = onToggleSitDock
         self.onDemoAngry = onDemoAngry
         self.onDemoShoot = onDemoShoot
+        self.onDemoDance = onDemoDance
+        self.onSitWindow = onSitWindow
         self.onDemoSweat = onDemoSweat
         self.onDemoSleep = onDemoSleep
         self.onDemoDizzy = onDemoDizzy
@@ -1886,6 +2046,8 @@ private final class PetMenuTarget: NSObject {
     @objc func toggleSitDock() { onToggleSitDock() }
     @objc func demoAngry() { onDemoAngry() }
     @objc func demoShoot() { onDemoShoot() }
+    @objc func demoDance() { onDemoDance() }
+    @objc func sitOnWindow() { onSitWindow() }
     @objc func demoSweat() { onDemoSweat() }
     @objc func demoSleep() { onDemoSleep() }
     @objc func demoDizzy() { onDemoDizzy() }
@@ -1913,6 +2075,7 @@ private final class DesktopPetState: ObservableObject {
     @Published var isHoveringTasks = false
     @Published var hangCountdown: Int?
     @Published var mascotOffsetX: CGFloat = 0
+    @Published var scale: MascotScale = .normal
 }
 
 private struct SubagentWindowEntry {
@@ -2031,10 +2194,10 @@ private struct DesktopPetView: View {
                     appearance: state.appearance,
                     activity: effectiveActivity,
                     facingLeft: state.facingLeft,
-                    pixel: 2.5
+                    pixel: state.scale.pixelSize
                 )
-                .frame(height: 50, alignment: .top)
-                .offset(x: state.mascotOffsetX, y: -20)
+                .frame(height: round(50 * state.scale.multiplier), alignment: .top)
+                .offset(x: state.mascotOffsetX, y: -round(20 * state.scale.multiplier))
 
                 if let countdown = state.hangCountdown {
                     countdownBubble(countdown)
@@ -2090,9 +2253,9 @@ private struct DesktopPetView: View {
                     appearance: state.appearance,
                     activity: effectiveActivity,
                     facingLeft: state.facingLeft,
-                    pixel: 2.5
+                    pixel: state.scale.pixelSize
                 )
-                .frame(height: 66)
+                .frame(height: state.scale.frameHeight)
                 .offset(x: state.mascotOffsetX)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

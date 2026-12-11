@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Opções de personalização do mascote
 
-enum MascotColorPreset: String, CaseIterable, Identifiable, Sendable {
+enum MascotColorPreset: String, CaseIterable, Identifiable, Sendable, Codable {
     case claudeOrange
     case mint
     case sky
@@ -62,7 +62,7 @@ enum MascotColorPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum MascotAccessoryColor: String, CaseIterable, Identifiable, Sendable {
+enum MascotAccessoryColor: String, CaseIterable, Identifiable, Sendable, Codable {
     case royalBlue
     case crimson
     case emerald
@@ -98,7 +98,7 @@ enum MascotAccessoryColor: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum MascotHat: String, CaseIterable, Identifiable, Sendable {
+enum MascotHat: String, CaseIterable, Identifiable, Sendable, Codable {
     case none
     case cap
     case backwardsCap
@@ -147,7 +147,7 @@ enum MascotHat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum MascotEyewear: String, CaseIterable, Identifiable, Sendable {
+enum MascotEyewear: String, CaseIterable, Identifiable, Sendable, Codable {
     case none
     case glasses
     case sunglasses
@@ -173,7 +173,7 @@ enum MascotEyewear: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum MascotExtra: String, CaseIterable, Identifiable, Sendable {
+enum MascotExtra: String, CaseIterable, Identifiable, Sendable, Codable {
     case none
     case labCoat
     case skateboard
@@ -230,7 +230,7 @@ enum MascotExtra: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct MascotAppearance: Equatable, Sendable {
+struct MascotAppearance: Equatable, Sendable, Codable {
     var bodyColor: MascotColorPreset = .claudeOrange
     var hat: MascotHat = .none
     var hatColor: MascotAccessoryColor = .royalBlue
@@ -322,6 +322,7 @@ enum MascotActivity: Equatable, Sendable {
     case dizzy
     case focusing
     case shooting
+    case dancing
 }
 
 /// Visual dos mini-robôs subagentes (inspirados nas referências pixel art CRT).
@@ -417,6 +418,7 @@ struct PixelMascotSprite: View {
                 || activity == .dizzy
                 || activity == .focusing
                 || activity == .shooting
+                || activity == .dancing
             let isInVehicle = (appearance.extra == .raceCar || appearance.extra == .vikingBoat) && !hidesVehicle
 
             if activity == .parachuting {
@@ -495,6 +497,8 @@ struct PixelMascotSprite: View {
             return (phase == 16) ? -0.25 : 0
         case .shooting:
             return (tick % 2 == 0) ? 0 : -1
+        case .dancing:
+            return (tick % 2 == 0) ? -1.4 : 0.2
         case .celebrating:
             return (tick % 4 < 2) ? -1.1 : 0
         case .thinking:
@@ -588,6 +592,10 @@ struct PixelMascotSprite: View {
             let kick = tick % 2 == 0 ? 0 : -1
             px(bx - 2, by + 4, 2, 2, armColor, true)
             px(bx + 12 + kick, by + 3, 2, 2, armColor, true)
+        case .dancing:
+            let beat = tick % 4 < 2
+            px(bx - 2, by + (beat ? 1 : 4), 2, 2, armColor, true)
+            px(bx + 12, by + (beat ? 4 : 1), 2, 2, armColor, true)
         default:
             if appearance.extra == .heart || appearance.extra == .lasso {
                 px(bx - 2, by + 4, 2, 2, armColor, true)
@@ -723,6 +731,19 @@ struct PixelMascotSprite: View {
             px(bx + 9, by + 2, 1, 1, eye, true)
             px(bx + 10, by + 3, 1, 1, eye, true)
             let blush = Color(red: 244 / 255, green: 114 / 255, blue: 182 / 255).opacity(0.8)
+            px(bx + 1, by + 5, 2, 1, blush, true)
+            px(bx + 9, by + 5, 2, 1, blush, true)
+            return
+        }
+
+        if activity == .dancing && appearance.eyewear == .none {
+            px(bx + 2, by + 3, 1, 1, eye, true)
+            px(bx + 3, by + 2, 1, 1, eye, true)
+            px(bx + 4, by + 3, 1, 1, eye, true)
+            px(bx + 8, by + 3, 1, 1, eye, true)
+            px(bx + 9, by + 2, 1, 1, eye, true)
+            px(bx + 10, by + 3, 1, 1, eye, true)
+            let blush = Color(red: 251 / 255, green: 146 / 255, blue: 60 / 255).opacity(0.75)
             px(bx + 1, by + 5, 2, 1, blush, true)
             px(bx + 9, by + 5, 2, 1, blush, true)
             return
@@ -1092,6 +1113,7 @@ struct PixelMascotSprite: View {
             || activity == .dizzy
             || activity == .focusing
             || activity == .shooting
+            || activity == .dancing
 
         switch appearance.extra {
         case .none, .cape, .backpack:
@@ -1474,6 +1496,23 @@ struct PixelMascotSprite: View {
             px(bx, by - 3 + pop, 1, 1, red, false)
             px(bx - 1, by - 2 + pop, 1, 1, red, false)
             px(bx + 1, by - 2 + pop, 1, 1, red, false)
+
+        case .dancing:
+            // Fones pixel art se ainda não estiver usando fones + notas musicais subindo
+            if appearance.hat != .headphones {
+                let band = Color(red: 36 / 255, green: 42 / 255, blue: 54 / 255)
+                let pad = Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)
+                px(bx + 1, by - 1, 10, 1, band, true)
+                px(bx - 1, by + 1, 1, 4, pad, true)
+                px(bx + 12, by + 1, 1, 4, pad, true)
+            }
+            let noteA = Color(red: 245 / 255, green: 205 / 255, blue: 86 / 255)
+            let noteB = Color(red: 56 / 255, green: 217 / 255, blue: 248 / 255)
+            let lift = tick % 4
+            px(bx - 4, by - 2 - lift, 2, 1, noteA, false)
+            px(bx - 4, by - 1 - lift, 1, 2, noteA, false)
+            px(bx + 14, by - 4 - ((lift + 2) % 4), 2, 1, noteB, false)
+            px(bx + 15, by - 3 - ((lift + 2) % 4), 1, 2, noteB, false)
 
         case .idle, .walking, .parachuting, .hanging, .sitting:
             break
