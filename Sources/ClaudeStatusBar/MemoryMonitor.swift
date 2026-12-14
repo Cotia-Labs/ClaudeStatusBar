@@ -349,12 +349,15 @@ final class MemoryMonitor: ObservableObject {
     @Published private(set) var thermal: ThermalLevel = .nominal
     @Published private(set) var uptimeSeconds: TimeInterval = 0
 
-    private static let pollInterval: TimeInterval = 3
+    private static let backgroundPollInterval: TimeInterval = 5
+    private static let detailedPollInterval: TimeInterval = 3
     private static let maxHistorySamples = 20
     private var timer: Timer?
     private var previousCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
     private var previousNetBytes: (rx: UInt64, tx: UInt64, date: Date)?
     private var pollCount = 0
+    private var detailedViewCount = 0
+    private var isDetailedMode: Bool { detailedViewCount > 0 }
 
     var uptimeText: String {
         let totalMinutes = max(0, Int(uptimeSeconds) / 60)
@@ -368,20 +371,15 @@ final class MemoryMonitor: ObservableObject {
 
     /// Inicia o polling (ou mantém rodando se já estiver ativo).
     func start() {
-        refresh(includeDisk: true, includeProcesses: true)
+        refresh(includeDisk: isDetailedMode,
+                includeProcesses: isDetailedMode,
+                includeNetwork: isDetailedMode,
+                includeBattery: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             self?.refreshCPU()
         }
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.pollCount += 1
-                self.refresh(includeDisk: self.pollCount % 10 == 0,
-                             includeProcesses: self.pollCount % 3 == 0)
-            }
-        }
-        timer?.tolerance = 0.5
+        scheduleTimer()
     }
 
     /// Para o timer quando o modo está desligado.
@@ -390,22 +388,84 @@ final class MemoryMonitor: ObservableObject {
         timer = nil
     }
 
-    /// Atualiza as métricas locais do MacBook.
-    func refresh(includeDisk: Bool = false, includeProcesses: Bool = true) {
-        if let latest = MemorySnapshot.current() {
-            if snapshot != latest {
-                snapshot = latest
+    /// Sinaliza que uma view detalhada (popover, callout CPU/RAM ou notch expandido) está visível.
+    func beginDetailedView() {
+        let wasDetailed = isDetailedMode
+        detailedViewCount += 1
+        if !wasDetailed && isDetailedMode {
+            if timer != nil {
+                scheduleTimer()
+            }
+            refresh(includeDisk: true, includeProcesses: true, includeNetwork: true, includeBattery: true)
+        }
+    }
+
+    /// Sinaliza o fechamento de uma view detalhada, retornando para polling leve em segundo plano.
+    func endDetailedView() {
+        let wasDetailed = isDetailedMode
+        detailedViewCount = max(0, detailedViewCount - 1)
+        if wasDetailed && !isDetailedMode && timer != nil {
+            scheduleTimer()
+        }
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let interval = isDetailedMode ? Self.detailedPollInterval : Self.backgroundPollInterval
+        let newTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.pollCount += 1
+                if self.isDetailedMode {
+                    self.refresh(includeDisk: self.pollCount % 10 == 0,
+                                 includeProcesses: self.pollCount % 2 == 0,
+                                 includeNetwork: true,
+                                 includeBattery: true)
+                } else {
+                    self.refresh(includeDisk: false,
+                                 includeProcesses: false,
+                                 includeNetwork: false,
+                                 includeBattery: self.pollCount % 6 == 0)
+                }
             }
         }
-        refreshCPU()
-        refreshNetwork()
-        battery = BatterySnapshot.current()
-        thermal = ThermalLevel.current
-        uptimeSeconds = ProcessInfo.processInfo.systemUptime
-        if includeDisk || disk == nil {
-            disk = DiskSnapshot.current()
+        newTimer.tolerance = isDetailedMode ? 0.5 : 1.5
+        timer = newTimer
+    }
+
+    /// Atualiza as métricas locais do MacBook.
+    func refresh(includeDisk: Bool = false,
+                 includeProcesses: Bool = false,
+                 includeNetwork: Bool = false,
+                 includeBattery: Bool = false) {
+        if let latest = MemorySnapshot.current(), snapshot != latest {
+            snapshot = latest
         }
-        if includeProcesses || topProcesses.isEmpty {
+        refreshCPU()
+        if includeNetwork {
+            refreshNetwork()
+        }
+        if includeBattery || battery == nil {
+            let nextBattery = BatterySnapshot.current()
+            if battery != nextBattery {
+                battery = nextBattery
+            }
+        }
+        let nextThermal = ThermalLevel.current
+        if thermal != nextThermal {
+            thermal = nextThermal
+        }
+        let newUptime = ProcessInfo.processInfo.systemUptime
+        if Int(newUptime) / 60 != Int(uptimeSeconds) / 60 || uptimeSeconds == 0 {
+            uptimeSeconds = newUptime
+        }
+        if includeDisk || (isDetailedMode && disk == nil) {
+            let nextDisk = DiskSnapshot.current()
+            if disk != nextDisk {
+                disk = nextDisk
+            }
+        }
+        if includeProcesses || (isDetailedMode && topProcesses.isEmpty) {
             refreshTopProcesses()
         }
     }
@@ -424,14 +484,20 @@ final class MemoryMonitor: ObservableObject {
         guard dt >= 0.25 else { return }
         let rxDelta = totals.rx >= prev.rx ? Double(totals.rx - prev.rx) : 0
         let txDelta = totals.tx >= prev.tx ? Double(totals.tx - prev.tx) : 0
-        network = NetworkSnapshot(downloadBytesPerSec: rxDelta / dt, uploadBytesPerSec: txDelta / dt)
+        let next = NetworkSnapshot(downloadBytesPerSec: rxDelta / dt, uploadBytesPerSec: txDelta / dt)
+        if network != next {
+            network = next
+        }
     }
 
     private func refreshTopProcesses() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let parsed = Self.readTopProcesses()
             Task { @MainActor [weak self] in
-                self?.topProcesses = parsed
+                guard let self else { return }
+                if self.topProcesses != parsed {
+                    self.topProcesses = parsed
+                }
             }
         }
     }
@@ -542,7 +608,9 @@ final class MemoryMonitor: ObservableObject {
             load5: loads[1],
             load15: loads[2]
         )
-        cpu = next
+        if cpu != next {
+            cpu = next
+        }
         cpuHistory.append(next.totalFraction)
         if cpuHistory.count > Self.maxHistorySamples {
             cpuHistory.removeFirst(cpuHistory.count - Self.maxHistorySamples)

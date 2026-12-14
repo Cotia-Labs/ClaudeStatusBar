@@ -4,7 +4,7 @@ import SwiftUI
 /// Estúdio de personalização e configurações do mascote em layout split de duas colunas,
 /// seguindo o mesmo sistema visual obsidian + hairline + acentos do `UsagePanel`.
 @MainActor
-final class MascotCustomizerController {
+final class MascotCustomizerController: NSObject, NSWindowDelegate {
     private let monitor: ClaudeActivityMonitor
     private let pomodoro: PomodoroManager
     private let progress: MascotProgressStore
@@ -68,6 +68,7 @@ final class MascotCustomizerController {
         self.onSuspendHotKeys = onSuspendHotKeys
         self.onSettingsImported = onSettingsImported
         self.onToggleHooks = onToggleHooks
+        super.init()
     }
 
     func show() {
@@ -107,12 +108,18 @@ final class MascotCustomizerController {
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(red: 11 / 255, green: 12 / 255, blue: 14 / 255, alpha: 1)
         win.center()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window = win
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window?.contentViewController = nil
+        window = nil
     }
 }
 

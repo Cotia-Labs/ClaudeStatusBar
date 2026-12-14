@@ -40,6 +40,9 @@ struct DotMatrixBackground: View {
             let cols = Int(ceil(size.width / spacing))
             let rows = Int(ceil(size.height / spacing))
             let radius = max(size.width * 0.7, size.height * 1.1)
+            let bucketWeights: [Double] = [0.16, 0.38, 0.65, 0.92]
+            var buckets = [Path](repeating: Path(), count: 4)
+
             for row in 0...rows {
                 for col in 0...cols {
                     let x = CGFloat(col) * spacing + spacing * 0.5
@@ -47,13 +50,19 @@ struct DotMatrixBackground: View {
                     let dist = hypot(x, y)
                     let fade = max(0, 1 - dist / radius)
                     guard fade > 0.05 else { continue }
+                    let weight = fade * fade
+                    let idx = min(3, max(0, Int(weight * 4)))
                     let rect = CGRect(x: x - dotSize / 2, y: y - dotSize / 2,
                                       width: dotSize, height: dotSize)
-                    context.fill(Path(ellipseIn: rect),
-                                 with: .color(tint.opacity(opacity * fade * fade)))
+                    buckets[idx].addEllipse(in: rect)
                 }
             }
+
+            for i in 0..<4 where !buckets[i].isEmpty {
+                context.fill(buckets[i], with: .color(tint.opacity(opacity * bucketWeights[i])))
+            }
         }
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 }
@@ -64,7 +73,7 @@ struct DotMatrixBackground: View {
 /// redesenhado em pixels com micro-animação em loop (piscada dupla, passinhos
 /// alternando braços/pés e pequeno salto). Respeita Reduzir Movimento.
 struct ClaudeMascot: View {
-    private enum Frame {
+    private enum Frame: CaseIterable, Hashable {
         case idle
         case blink
         case stepLeft
@@ -137,6 +146,22 @@ struct ClaudeMascot: View {
         .blink, .idle, .blink
     ]
 
+    private static let frameInterval: TimeInterval = 0.24
+
+    private static let framePaths: [Frame: Path] = {
+        var map: [Frame: Path] = [:]
+        for frame in Frame.allCases {
+            var path = Path()
+            for (row, line) in frame.pixels.enumerated() {
+                for (column, bit) in line.enumerated() where bit == "1" {
+                    path.addRect(CGRect(x: CGFloat(column), y: CGFloat(row), width: 1, height: 1))
+                }
+            }
+            map[frame] = path
+        }
+        return map
+    }()
+
     var color: Color
     var pixel: CGFloat = 1.5
     var animated: Bool = true
@@ -146,9 +171,9 @@ struct ClaudeMascot: View {
     private var spriteHeight: CGFloat { 5 * pixelHeight }
 
     var body: some View {
-        if animated && !Preferences.reduceMotion {
-            TimelineView(.periodic(from: .now, by: 0.18)) { context in
-                let step = Int(context.date.timeIntervalSinceReferenceDate / 0.18)
+        if animated && !Preferences.reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            TimelineView(.periodic(from: .now, by: Self.frameInterval)) { context in
+                let step = Int(context.date.timeIntervalSinceReferenceDate / Self.frameInterval)
                 let frame = Self.sequence[abs(step) % Self.sequence.count]
                 draw(frame: frame)
             }
@@ -159,16 +184,11 @@ struct ClaudeMascot: View {
 
     private func draw(frame: Frame) -> some View {
         Canvas { context, _ in
-            let yShift = frame.verticalOffsetFactor * pixel
-            for (row, line) in frame.pixels.enumerated() {
-                for (column, bit) in line.enumerated() where bit == "1" {
-                    let rect = CGRect(x: CGFloat(column) * pixel,
-                                      y: CGFloat(row) * pixelHeight + yShift,
-                                      width: pixel,
-                                      height: pixelHeight)
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
+            guard let path = Self.framePaths[frame] else { return }
+            var ctx = context
+            ctx.translateBy(x: 0, y: frame.verticalOffsetFactor * pixel)
+            ctx.scaleBy(x: pixel, y: pixelHeight)
+            ctx.fill(path, with: .color(color))
         }
         .frame(width: spriteWidth, height: spriteHeight)
     }
@@ -179,13 +199,15 @@ struct ClaudeMascot: View {
 /// Estrela de quatro pontas com levitação suave e micro-centelha em órbita,
 /// remetendo à leveza do Antigravity sem distrair. Respeita Reduzir Movimento.
 struct AntigravityIcon: View {
+    private static let frameInterval: TimeInterval = 0.16
+
     var color: Color
     var size: CGFloat = 14
     var animated: Bool = true
 
     var body: some View {
-        if animated && !Preferences.reduceMotion {
-            TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { context in
+        if animated && !Preferences.reduceMotion && !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            TimelineView(.periodic(from: .now, by: Self.frameInterval)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate
                 draw(phase: t)
             }

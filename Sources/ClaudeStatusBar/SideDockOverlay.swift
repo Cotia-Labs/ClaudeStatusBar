@@ -71,6 +71,7 @@ final class SideDockOverlay {
     private var hideCalloutWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
     private var mouseMonitors: [Any] = []
+    private var detailedMemoryActive = false
 
     init(store: UsageStore,
          memory: MemoryMonitor,
@@ -146,6 +147,7 @@ final class SideDockOverlay {
               let screen = currentScreen else {
             isShowing = false
             hideCalloutNow()
+            stopMouseMonitors()
             railPanel?.orderOut(nil)
             onVisibilityChange?(false)
             onAnchorMoved?(nil)
@@ -416,6 +418,13 @@ final class SideDockOverlay {
         }
     }
 
+    private func stopMouseMonitors() {
+        for monitor in mouseMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        mouseMonitors.removeAll()
+    }
+
     /// Tolerância na borda física da tela porque `NSRect.contains` usa intervalo aberto
     /// (`x < maxX`, `y < maxY`) e disparava saída ao encostar o cursor na borda.
     private func containsEdge(_ rect: NSRect, point: NSPoint, edge: SideDockEdge) -> Bool {
@@ -565,6 +574,7 @@ final class SideDockOverlay {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 state.activeItem = item
+                state.calloutMounted = true
             }
             calloutPanel?.setFrame(calloutFrame, display: false)
             calloutPanel?.orderFrontRegardless()
@@ -576,6 +586,7 @@ final class SideDockOverlay {
                 state.activeItem = item
             }
         }
+        syncDetailedMemory()
     }
 
     private func hideCallout() {
@@ -587,6 +598,12 @@ final class SideDockOverlay {
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.state.calloutVisible else { return }
             self.calloutPanel?.orderOut(nil)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                self.state.calloutMounted = false
+            }
+            self.syncDetailedMemory()
         }
         hideCalloutWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
@@ -603,10 +620,25 @@ final class SideDockOverlay {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             state.calloutVisible = false
+            state.calloutMounted = false
             state.dockHovered = false
             state.dragTargetLabel = nil
         }
         calloutPanel?.orderOut(nil)
+        syncDetailedMemory()
+    }
+
+    private func syncDetailedMemory() {
+        let shouldBeDetailed = state.calloutMounted
+            && (state.activeItem == .cpu || state.activeItem == .memory)
+            && Preferences.showMemoryInNotch
+        if shouldBeDetailed && !detailedMemoryActive {
+            detailedMemoryActive = true
+            memory.beginDetailedView()
+        } else if !shouldBeDetailed && detailedMemoryActive {
+            detailedMemoryActive = false
+            memory.endDetailedView()
+        }
     }
 
     private func makeRailPanel() -> NSPanel {
@@ -622,6 +654,7 @@ final class SideDockOverlay {
         let host = SideDockRailHostingView(
             rootView: SideDockRailView(store: store, memory: memory, state: state)
         )
+        host.sizingOptions = []
         host.isInHandle = { [weak self] local, bounds, isFlipped in
             guard let self else { return false }
             if self.activeEdge.isHorizontal {
@@ -670,6 +703,7 @@ final class SideDockOverlay {
         let host = SideDockCalloutHostingView(
             rootView: SideDockCalloutView(store: store, memory: memory, state: state)
         )
+        host.sizingOptions = []
         host.onClick = { [weak self] in
             guard let self, let railHost = self.railPanel?.contentView else { return }
             self.hideCalloutNow()
@@ -703,6 +737,7 @@ private final class SideDockState: ObservableObject {
     @Published var activeItem: SideDockItem = .claude
     @Published var edge: SideDockEdge = .right
     @Published var calloutVisible = false
+    @Published var calloutMounted = false
     @Published var dockHovered = false
     @Published var isDragging = false
     @Published var dragTargetLabel: String? = nil
@@ -1030,19 +1065,20 @@ private struct SideDockRailView: View {
 
     @ViewBuilder
     private func itemRing(for item: SideDockItem, size: CGFloat, lineWidth: CGFloat, iconScale: CGFloat) -> some View {
+        let iconsAnimated = state.dockHovered || state.calloutVisible
         switch item {
         case .claude:
             let fraction = store.usage?.session?.fraction ?? 0
             let color: Color = store.usageError != nil ? .gray : .claudeOrange
             CircularRingGauge(fraction: fraction, color: color, size: size, lineWidth: lineWidth) {
-                ClaudeMascot(color: .white, pixel: 0.95 * iconScale)
+                ClaudeMascot(color: .white, pixel: 0.95 * iconScale, animated: iconsAnimated)
             }
 
         case .antigravity:
             let window = store.antigravity?.primarySession
             let color: Color = store.antigravityError != nil ? .gray : .antigravityMint
             CircularRingGauge(fraction: window?.fraction ?? 0, color: color, size: size, lineWidth: lineWidth) {
-                AntigravityIcon(color: .white, size: 14 * iconScale)
+                AntigravityIcon(color: .white, size: 14 * iconScale, animated: iconsAnimated)
             }
 
         case .cpu:
@@ -1159,8 +1195,10 @@ private struct SideDockCalloutView: View {
     var body: some View {
         if let label = state.dragTargetLabel {
             dragBadge(label: label)
-        } else {
+        } else if state.calloutMounted {
             calloutBody
+        } else {
+            Color.clear
         }
     }
 

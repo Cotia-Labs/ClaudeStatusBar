@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 /// Mascote do Claude caminhando na base da tela, reagindo aos eventos do
@@ -13,7 +14,28 @@ final class DesktopPetOverlay {
     static let statusSize = NSSize(width: 248, height: 160)
     static let popupSize = NSSize(width: 300, height: 238)
     static let subagentSize = NSSize(width: 100, height: 108)
-    private static let tickInterval: TimeInterval = 1.0 / 30.0
+    private enum PhysicsCadence {
+        case active
+        case windowTrack
+        case idle
+
+        var interval: TimeInterval {
+            switch self {
+            case .active: return 1.0 / 24.0
+            case .windowTrack: return 1.0
+            case .idle: return 0.50
+            }
+        }
+
+        var tolerance: TimeInterval {
+            switch self {
+            case .active: return 0.008
+            case .windowTrack: return 0.20
+            case .idle: return 0.15
+            }
+        }
+    }
+
     private static let walkSpeed: CGFloat = 42
     private static let parachuteSpeed: CGFloat = 78
     private static let countdownThreshold: TimeInterval = 5.0
@@ -53,6 +75,11 @@ final class DesktopPetOverlay {
     private let state = DesktopPetState()
     private var panel: NSPanel?
     private var physicsTimer: Timer?
+    private var physicsCadence: PhysicsCadence?
+    private var lastPhysicsTimestamp: TimeInterval = CACurrentMediaTime()
+    private var lastIdleMouseCheck: TimeInterval = 0
+    private var lastIdleTimeCheck: TimeInterval = 0
+    private var cachedSystemIdleSleeping = false
     private var screenObserver: NSObjectProtocol?
     private var mouseMonitors: [Any] = []
     private var hoverOpenWork: DispatchWorkItem?
@@ -95,10 +122,12 @@ final class DesktopPetOverlay {
     private var activeBolts: [LaserBolt] = []
     private var isSittingOnWindow = false
     private var seatedWindowID: CGWindowID?
+    private var seatedWindowPID: pid_t = 0
     private var windowSitUntil: Date?
     private var nextWindowSitAllowed = Date().addingTimeInterval(2.5)
     private var nextWindowCheckAt = Date.distantPast
     private var windowJumpState: (startX: CGFloat, startY: CGFloat, endX: CGFloat, endY: CGFloat, elapsed: TimeInterval, target: ActiveWindowTracker.WindowTarget)?
+    private nonisolated(unsafe) var workspaceAppObserver: NSObjectProtocol?
 
     // Pool de janelinhas para mini-robôs subagentes
     private var subagentWindows: [String: SubagentWindowEntry] = [:]
@@ -192,6 +221,24 @@ final class DesktopPetOverlay {
                 self?.syncPanelFrame()
             }
             .store(in: &cancellables)
+
+        workspaceAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isSittingOnWindow, Preferences.mascotSitOnActiveWindow else { return }
+                self.nextWindowCheckAt = .distantPast
+                self.stepPhysics()
+            }
+        }
+    }
+
+    deinit {
+        if let workspaceAppObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceAppObserver)
+        }
     }
 
     // MARK: Ciclo de vida
@@ -203,6 +250,7 @@ final class DesktopPetOverlay {
             shootingUntil = nil
             clearBolts()
             stopPhysics()
+            stopMouseMonitors()
             panel?.orderOut(nil)
             clearSubagentWindows()
             return
@@ -248,6 +296,7 @@ final class DesktopPetOverlay {
         } else if state.overrideActivity == .idle {
             state.overrideActivity = nil
         }
+        ensureActivePhysicsIfNeeded()
     }
 
     func toggleStayStill() {
@@ -314,6 +363,7 @@ final class DesktopPetOverlay {
         parachutePhase = 0
         state.overrideActivity = .parachuting
         syncPanelFrame()
+        ensureActivePhysicsIfNeeded()
     }
 
     func triggerParachuteDrop() {
@@ -331,6 +381,7 @@ final class DesktopPetOverlay {
         parachutePhase = 0
         state.overrideActivity = .parachuting
         syncPanelFrame()
+        ensureActivePhysicsIfNeeded()
     }
 
     /// Envia o mascote (e eventuais subagentes) para outro monitor com pouso de paraquedas.
@@ -359,6 +410,7 @@ final class DesktopPetOverlay {
         state.overrideActivity = .parachuting
         syncPanelFrame()
         repositionSubagents(on: destination)
+        ensureActivePhysicsIfNeeded()
     }
 
     private var targetScreen: NSScreen? {
@@ -385,6 +437,7 @@ final class DesktopPetOverlay {
                 state.facingLeft = mascotCenterX > screen.frame.midX
             }
         }
+        ensureActivePhysicsIfNeeded()
     }
 
     private func handleReminderPromptChange(_ prompt: MascotReminder?) {
@@ -689,8 +742,9 @@ final class DesktopPetOverlay {
         mascotBaseY = seat.baseY
         isSittingOnWindow = true
         seatedWindowID = target.windowID
+        seatedWindowPID = target.pid
         windowSitUntil = Preferences.mascotSitOnActiveWindow ? nil : Date().addingTimeInterval(90)
-        nextWindowCheckAt = Date().addingTimeInterval(0.25)
+        nextWindowCheckAt = Date().addingTimeInterval(1.0)
         state.overrideActivity = .sitting
         panel?.level = seat.useStatusBarLevel ? .statusBar : .floating
         syncPanelFrame()
@@ -705,6 +759,7 @@ final class DesktopPetOverlay {
         seatedDockEdge = nil
         isSittingOnWindow = false
         seatedWindowID = nil
+        seatedWindowPID = 0
         windowSitUntil = nil
         jumpState = nil
         windowJumpState = nil
@@ -746,6 +801,13 @@ final class DesktopPetOverlay {
         }
     }
 
+    private func stopMouseMonitors() {
+        for monitor in mouseMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        mouseMonitors.removeAll()
+    }
+
     private func spriteHitRect() -> NSRect {
         guard let panel else { return .zero }
         if isHanging {
@@ -759,9 +821,20 @@ final class DesktopPetOverlay {
         let point = NSEvent.mouseLocation
         let inSprite = spriteHitRect().contains(point)
 
+        if !inSprite && !state.isHoveringTasks {
+            let nowMedia = CACurrentMediaTime()
+            if nowMedia - lastIdleMouseCheck < 0.05 {
+                if !recentCursorPoints.isEmpty {
+                    recentCursorPoints.removeAll()
+                }
+                return
+            }
+            lastIdleMouseCheck = nowMedia
+        }
+
         if inSprite && !isHanging && !isFallingAngry {
             detectCursorPetOrDizzy(point: point)
-        } else if !inSprite {
+        } else if !inSprite && !recentCursorPoints.isEmpty {
             recentCursorPoints.removeAll()
         }
 
@@ -866,28 +939,113 @@ final class DesktopPetOverlay {
 
     // MARK: Física de caminhada e paraquedas
 
-    private func startPhysics() {
-        guard physicsTimer == nil else { return }
-        physicsTimer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stepPhysics() }
+    private func desiredPhysicsCadence() -> PhysicsCadence {
+        if !activeBolts.isEmpty
+            || subagentWindows.values.contains(where: { $0.state.isParachuting })
+            || shootingUntil != nil
+            || isFallingAngry
+            || jumpState != nil
+            || windowJumpState != nil
+            || isParachuting {
+            return .active
         }
-        physicsTimer?.tolerance = 0.008
+        if isDragging || isSittingOnDock {
+            return .idle
+        }
+        if isSittingOnWindow {
+            return .windowTrack
+        }
+        if isHanging {
+            if let releaseDate = hangReleaseDate,
+               releaseDate.timeIntervalSinceNow <= Self.countdownThreshold + 1.5 {
+                return .active
+            }
+            return .idle
+        }
+        if reminders.activePrompt != nil
+            || celebrationUntil != nil
+            || dizzyUntil != nil
+            || pettingUntil != nil
+            || reactionTestUntil != nil
+            || angryUntil != nil
+            || state.isHoveringTasks {
+            return .idle
+        }
+        if pomodoro.isActive && monitor.activity == .walking {
+            return .idle
+        }
+        if Preferences.mascotHardwareReactions && monitor.activity == .walking && hardwareReaction() != nil {
+            return .idle
+        }
+        if Preferences.mascotMusicMode && music.isPlaying && monitor.activity == .walking {
+            return .idle
+        }
+        if Preferences.desktopPetStayStill || Preferences.reduceMotion || monitor.activity != .walking {
+            return .idle
+        }
+        return isPausedOnWalk ? .idle : .active
+    }
+
+    private func startPhysics() {
+        let cadence = desiredPhysicsCadence()
+        guard physicsTimer == nil || physicsCadence != cadence else { return }
+        if physicsTimer == nil {
+            lastPhysicsTimestamp = CACurrentMediaTime()
+        }
+        schedulePhysicsTimer(cadence: cadence)
     }
 
     private func stopPhysics() {
         physicsTimer?.invalidate()
         physicsTimer = nil
+        physicsCadence = nil
+    }
+
+    private func updatePhysicsCadence(_ cadence: PhysicsCadence) {
+        guard physicsTimer != nil, physicsCadence != cadence else { return }
+        schedulePhysicsTimer(cadence: cadence)
+    }
+
+    private func ensureActivePhysicsIfNeeded() {
+        guard Preferences.showDesktopPet, panel != nil else { return }
+        if physicsTimer == nil {
+            startPhysics()
+        } else {
+            updatePhysicsCadence(desiredPhysicsCadence())
+        }
+    }
+
+    private func schedulePhysicsTimer(cadence: PhysicsCadence) {
+        physicsTimer?.invalidate()
+        physicsCadence = cadence
+        if cadence == .active {
+            lastPhysicsTimestamp = CACurrentMediaTime()
+        }
+        let timer = Timer.scheduledTimer(withTimeInterval: cadence.interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stepPhysics() }
+        }
+        timer.tolerance = cadence.tolerance
+        physicsTimer = timer
     }
 
     private func stepPhysics() {
         guard Preferences.showDesktopPet, let screen = targetScreen else { return }
+        let nowMedia = CACurrentMediaTime()
+        let dt = min(max(nowMedia - lastPhysicsTimestamp, 0.008), 0.12)
+        lastPhysicsTimestamp = nowMedia
+        defer {
+            if physicsTimer != nil {
+                updatePhysicsCadence(desiredPhysicsCadence())
+            }
+        }
+
         let floorY = baselineY(on: screen)
         let visible = screen.visibleFrame
         let minX = visible.minX + 64
         let maxX = max(minX, visible.maxX - 64)
 
-        stepSubagents(floorY: floorY)
-        stepBolts()
+        stepSubagents(floorY: floorY, dt: dt)
+        stepBolts(dt: dt)
 
         if isDragging { return }
 
@@ -912,8 +1070,8 @@ final class DesktopPetOverlay {
         }
 
         if isFallingAngry {
-            fallVelocity += 1150 * CGFloat(Self.tickInterval)
-            mascotBaseY -= fallVelocity * CGFloat(Self.tickInterval)
+            fallVelocity += 1150 * CGFloat(dt)
+            mascotBaseY -= fallVelocity * CGFloat(dt)
             state.overrideActivity = .angry
             if mascotBaseY <= floorY {
                 mascotBaseY = floorY
@@ -940,7 +1098,7 @@ final class DesktopPetOverlay {
         }
 
         if var jump = jumpState {
-            jump.elapsed += Self.tickInterval
+            jump.elapsed += dt
             let t = min(1, jump.elapsed / Self.jumpDuration)
             let eased = t * (2 - t)
             let arcHeight = max(46, abs(jump.endY - jump.startY) * 0.35)
@@ -963,7 +1121,7 @@ final class DesktopPetOverlay {
         }
 
         if var wJump = windowJumpState {
-            wJump.elapsed += Self.tickInterval
+            wJump.elapsed += dt
             let t = min(1, wJump.elapsed / Self.jumpDuration)
             let eased = t * (2 - t)
             let arcHeight = max(46, abs(wJump.endY - wJump.startY) * 0.30)
@@ -1018,20 +1176,31 @@ final class DesktopPetOverlay {
                 return
             }
             if now >= nextWindowCheckAt {
-                nextWindowCheckAt = now.addingTimeInterval(0.25)
+                nextWindowCheckAt = now.addingTimeInterval(1.0)
+                let ownPID = ProcessInfo.processInfo.processIdentifier
+                let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
                 if Preferences.mascotSitOnActiveWindow,
+                   frontPID > 0,
+                   frontPID != ownPID,
+                   frontPID != seatedWindowPID,
                    let front = ActiveWindowTracker.frontmostWindow(preferredScreen: currentScreen),
                    front.windowID != seatedWindowID {
                     sitOnActiveWindow(animated: true, target: front)
                     return
                 }
                 if let winID = seatedWindowID, let target = ActiveWindowTracker.window(withID: winID) {
-                    currentScreen = target.screen
                     let seat = windowSeatPosition(for: target, preferredX: mascotCenterX)
-                    mascotCenterX = seat.x
-                    mascotBaseY = seat.baseY
-                    panel?.level = seat.useStatusBarLevel ? .statusBar : .floating
-                    syncPanelFrame()
+                    let targetLevel: NSWindow.Level = seat.useStatusBarLevel ? .statusBar : .floating
+                    if abs(seat.x - mascotCenterX) > 0.5
+                        || abs(seat.baseY - mascotBaseY) > 0.5
+                        || currentScreen != target.screen
+                        || panel?.level != targetLevel {
+                        currentScreen = target.screen
+                        mascotCenterX = seat.x
+                        mascotBaseY = seat.baseY
+                        panel?.level = targetLevel
+                        syncPanelFrame()
+                    }
                 } else {
                     dropFromWindowToFloor(floorY: floorY)
                     return
@@ -1069,10 +1238,10 @@ final class DesktopPetOverlay {
         }
 
         if isParachuting {
-            parachutePhase += Self.tickInterval * 3.4
+            parachutePhase += dt * 3.4
             let sway = CGFloat(sin(parachutePhase)) * 0.85
             mascotCenterX = max(minX, min(maxX, mascotCenterX + sway))
-            mascotBaseY -= Self.parachuteSpeed * CGFloat(Self.tickInterval)
+            mascotBaseY -= Self.parachuteSpeed * CGFloat(dt)
 
             if mascotBaseY <= floorY {
                 mascotBaseY = floorY
@@ -1204,7 +1373,7 @@ final class DesktopPetOverlay {
 
         state.overrideActivity = .walking
         let speed = Preferences.mascotWalkSpeed.pointsPerSecond * state.appearance.extra.walkSpeedMultiplier
-        mascotCenterX += direction * speed * CGFloat(Self.tickInterval)
+        mascotCenterX += direction * speed * CGFloat(dt)
         if mascotCenterX <= minX {
             mascotCenterX = minX
             direction = 1
@@ -1244,6 +1413,7 @@ final class DesktopPetOverlay {
     private func dropFromWindowToFloor(floorY: CGFloat) {
         isSittingOnWindow = false
         seatedWindowID = nil
+        seatedWindowPID = 0
         windowSitUntil = nil
         windowJumpState = nil
         nextWindowSitAllowed = Date().addingTimeInterval(20)
@@ -1257,15 +1427,23 @@ final class DesktopPetOverlay {
             state.overrideActivity = (monitor.activity == .walking && Preferences.desktopPetStayStill) ? .idle : nil
         }
         syncPanelFrame()
+        ensureActivePhysicsIfNeeded()
     }
 
     private func hardwareReaction() -> MascotActivity? {
         if Preferences.mascotSleepIdleMinutes > 0 {
-            let idleThreshold = TimeInterval(Preferences.mascotSleepIdleMinutes * 60)
-            let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            if idleSeconds >= idleThreshold {
+            let nowMedia = CACurrentMediaTime()
+            if nowMedia - lastIdleTimeCheck >= 2.0 {
+                lastIdleTimeCheck = nowMedia
+                let idleThreshold = TimeInterval(Preferences.mascotSleepIdleMinutes * 60)
+                let idleSeconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+                cachedSystemIdleSleeping = idleSeconds >= idleThreshold
+            }
+            if cachedSystemIdleSleeping {
                 return .sleeping
             }
+        } else {
+            cachedSystemIdleSleeping = false
         }
         if memory.thermal == .serious || memory.thermal == .critical || (memory.cpu?.percent ?? 0) >= 80 {
             return .sweating
@@ -1367,6 +1545,7 @@ final class DesktopPetOverlay {
                 phase: Double(index) * 1.1
             )
         }
+        ensureActivePhysicsIfNeeded()
     }
 
     private func repositionSubagents(on screen: NSScreen) {
@@ -1386,11 +1565,11 @@ final class DesktopPetOverlay {
         }
     }
 
-    private func stepSubagents(floorY: CGFloat) {
+    private func stepSubagents(floorY: CGFloat, dt: TimeInterval) {
         for (id, var entry) in subagentWindows {
             guard entry.state.isParachuting else { continue }
-            entry.phase += Self.tickInterval * 3.6
-            entry.currentY -= Self.parachuteSpeed * CGFloat(Self.tickInterval)
+            entry.phase += dt * 3.6
+            entry.currentY -= Self.parachuteSpeed * CGFloat(dt)
             let sway = CGFloat(sin(entry.phase)) * 0.55
 
             if entry.currentY <= floorY {
@@ -1431,6 +1610,7 @@ final class DesktopPetOverlay {
                                       onDropNow: { [weak self] in self?.releaseFromTopWithParachute() },
                                       onOpenReminders: onOpenReminders)
         let host = PetHostingView(rootView: rootView)
+        host.sizingOptions = []
         host.isHanging = { [weak self] in self?.isHanging == true }
         host.onDragStart = { [weak self] in
             guard let self else { return }
@@ -1443,6 +1623,7 @@ final class DesktopPetOverlay {
             self.seatedDockEdge = nil
             self.isSittingOnWindow = false
             self.seatedWindowID = nil
+            self.seatedWindowPID = 0
             self.windowSitUntil = nil
             self.jumpState = nil
             self.windowJumpState = nil
@@ -1608,6 +1789,7 @@ final class DesktopPetOverlay {
             if switchedScreen && !self.subagentWindows.isEmpty {
                 self.repositionSubagents(on: dropScreen)
             }
+            self.ensureActivePhysicsIfNeeded()
         }
         host.currentOrigin = { [weak self] in
             guard let self else { return (260, 60) }
@@ -1658,7 +1840,9 @@ final class DesktopPetOverlay {
         panel.isOpaque = false
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        panel.contentView = NSHostingView(rootView: SubagentPetView(state: state))
+        let host = NSHostingView(rootView: SubagentPetView(state: state))
+        host.sizingOptions = []
+        panel.contentView = host
         return panel
     }
 
@@ -1749,15 +1933,15 @@ final class DesktopPetOverlay {
         }
     }
 
-    private func stepBolts() {
+    private func stepBolts(dt: TimeInterval) {
         guard !activeBolts.isEmpty else { return }
-        let dt = CGFloat(Self.tickInterval)
+        let dtCG = CGFloat(dt)
         let bounds = allScreensUnionFrame().insetBy(dx: -40, dy: -40)
         var remaining: [LaserBolt] = []
         for var bolt in activeBolts {
-            bolt.x += bolt.vx * dt
-            bolt.y += bolt.vy * dt
-            bolt.life += Self.tickInterval
+            bolt.x += bolt.vx * dtCG
+            bolt.y += bolt.vy * dtCG
+            bolt.life += dt
             if bolt.life >= bolt.maxLife || !bounds.contains(NSPoint(x: bolt.x, y: bolt.y)) {
                 bolt.panel.orderOut(nil)
                 bolt.panel.close()

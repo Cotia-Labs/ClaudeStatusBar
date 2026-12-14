@@ -154,7 +154,7 @@ final class UsageStore: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: Preferences.refreshInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        timer?.tolerance = 5
+        timer?.tolerance = min(30, Preferences.refreshInterval * 0.1)
     }
 
     /// Refreshes, unless a call is in flight or we are inside the cooldown.

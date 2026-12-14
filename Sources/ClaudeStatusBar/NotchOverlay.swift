@@ -37,6 +37,7 @@ final class NotchOverlay {
     private var closeWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
     private var mouseMonitors: [Any] = []
+    private var detailedMemoryActive = false
 
     init(store: UsageStore,
          memory: MemoryMonitor,
@@ -67,6 +68,8 @@ final class NotchOverlay {
         guard Preferences.displayMode == .notch, let screen = Self.notchedScreen,
               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
             isShowing = false
+            collapseNow()
+            stopMouseMonitors()
             panel?.orderOut(nil)
             onVisibilityChange?(false)
             return
@@ -121,6 +124,13 @@ final class NotchOverlay {
         }) {
             mouseMonitors.append(local)
         }
+    }
+
+    private func stopMouseMonitors() {
+        for monitor in mouseMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        mouseMonitors.removeAll()
     }
 
     /// `NSRect.contains` usa limite superior aberto (`y < maxY`), então encostar
@@ -179,6 +189,7 @@ final class NotchOverlay {
             state.expanded = false
             state.windowExpanded = false
         }
+        syncDetailedMemory(expanded: false)
         panel?.setFrame(compactFrame, display: true)
         panel?.contentView?.layoutSubtreeIfNeeded()
     }
@@ -204,6 +215,7 @@ final class NotchOverlay {
         panel.hasShadow = false
 
         let host = NotchHostingView(rootView: NotchView(store: store, memory: memory, state: state))
+        host.sizingOptions = []
         host.onClick = { [weak self, weak host] in
             guard let self, let host else { return }
             let wasExpanded = self.state.expanded || self.state.windowExpanded
@@ -234,9 +246,11 @@ final class NotchOverlay {
         guard expanded != state.expanded, panel != nil else { return }
         collapseWork?.cancel()
         if expanded {
+            syncDetailedMemory(expanded: true)
             setWindow(expanded: true)
             withAnimation(Self.spring) { state.expanded = true }
         } else {
+            syncDetailedMemory(expanded: false)
             withAnimation(Self.spring) { state.expanded = false }
             let work = DispatchWorkItem { [weak self] in
                 guard let self, !self.state.expanded else { return }
@@ -244,6 +258,17 @@ final class NotchOverlay {
             }
             collapseWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        }
+    }
+
+    private func syncDetailedMemory(expanded: Bool) {
+        let shouldBeDetailed = expanded && Preferences.showMemoryInNotch
+        if shouldBeDetailed && !detailedMemoryActive {
+            detailedMemoryActive = true
+            memory.beginDetailedView()
+        } else if !shouldBeDetailed && detailedMemoryActive {
+            detailedMemoryActive = false
+            memory.endDetailedView()
         }
     }
 
@@ -361,8 +386,9 @@ private struct NotchView: View {
         .background(
             ZStack {
                 Color.black
-                DotMatrixBackground(opacity: 0.08)
-                    .opacity(state.expanded ? 1 : 0)
+                if state.expanded {
+                    DotMatrixBackground(opacity: 0.08)
+                }
             }
             .clipShape(shape)
         )
@@ -397,7 +423,7 @@ private struct NotchView: View {
             }
             Color.clear.frame(width: state.notchWidth)
             HStack(spacing: 7) {
-                ClaudeMascot(color: claudeTint)
+                ClaudeMascot(color: claudeTint, animated: state.expanded)
                 Text(percent(session))
                     .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundColor(claudeTint)

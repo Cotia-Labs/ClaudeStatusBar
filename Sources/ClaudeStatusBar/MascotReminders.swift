@@ -70,7 +70,7 @@ final class MascotReminderStore: ObservableObject {
 
     init() {
         load()
-        startTimer()
+        rescheduleTimer()
     }
 
     var pendingReminders: [MascotReminder] {
@@ -109,6 +109,7 @@ final class MascotReminderStore: ObservableObject {
         )
         reminders.append(item)
         save()
+        rescheduleTimer()
     }
 
     func markCompleted(_ id: UUID) {
@@ -138,6 +139,7 @@ final class MascotReminderStore: ObservableObject {
             activePrompt = nil
         }
         save()
+        rescheduleTimer()
     }
 
     func reopen(_ id: UUID) {
@@ -147,6 +149,7 @@ final class MascotReminderStore: ObservableObject {
         reminders[index].completedAt = nil
         reminders[index].nextCheckAt = Date().addingTimeInterval(TimeInterval(mins) * 60)
         save()
+        rescheduleTimer()
     }
 
     func delete(_ id: UUID) {
@@ -155,11 +158,13 @@ final class MascotReminderStore: ObservableObject {
             activePrompt = nil
         }
         save()
+        rescheduleTimer()
     }
 
     func clearCompleted() {
         reminders.removeAll { $0.isCompleted }
         save()
+        rescheduleTimer()
     }
 
     /// Dispara imediatamente a pergunta do mascote para uma tarefa pendente (ótimo para teste).
@@ -177,9 +182,11 @@ final class MascotReminderStore: ObservableObject {
                 L("Did you finish “%@”?", item.title)
             )
         }
+        rescheduleTimer()
     }
 
     func evaluateDueReminders(now: Date = Date()) {
+        defer { rescheduleTimer() }
         guard activePrompt == nil else { return }
         guard let dueIndex = reminders.firstIndex(where: { !$0.isCompleted && $0.nextCheckAt <= now }) else {
             return
@@ -197,12 +204,22 @@ final class MascotReminderStore: ObservableObject {
         }
     }
 
-    private func startTimer() {
+    private func rescheduleTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        timer = nil
+        guard activePrompt == nil else { return }
+        guard let earliest = reminders
+            .filter({ !$0.isCompleted })
+            .map(\.nextCheckAt)
+            .min() else {
+            return
+        }
+        let delay = max(0.05, earliest.timeIntervalSinceNow)
+        let scheduled = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.evaluateDueReminders() }
         }
-        timer?.tolerance = 0.25
+        scheduled.tolerance = min(5.0, max(0.25, delay * 0.1))
+        timer = scheduled
     }
 
     func reloadFromPreferences() {
@@ -210,6 +227,7 @@ final class MascotReminderStore: ObservableObject {
         if let active = activePrompt, !reminders.contains(where: { $0.id == active.id }) {
             activePrompt = nil
         }
+        rescheduleTimer()
     }
 
     private func load() {
@@ -230,12 +248,13 @@ final class MascotReminderStore: ObservableObject {
 // MARK: - Janela Obsidian de Lembretes
 
 @MainActor
-final class MascotRemindersController {
+final class MascotRemindersController: NSObject, NSWindowDelegate {
     private let store: MascotReminderStore
     private var window: NSWindow?
 
     init(store: MascotReminderStore) {
         self.store = store
+        super.init()
     }
 
     func show() {
@@ -254,12 +273,18 @@ final class MascotRemindersController {
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(red: 11 / 255, green: 12 / 255, blue: 14 / 255, alpha: 1)
         win.center()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window = win
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window?.contentViewController = nil
+        window = nil
     }
 }
 

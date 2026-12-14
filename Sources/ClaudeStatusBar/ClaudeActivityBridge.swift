@@ -193,7 +193,10 @@ final class ClaudeActivityMonitor: ObservableObject {
                 self?.handle(payload)
             }
         }
+    }
 
+    private func ensureDecayTimer() {
+        guard decayTimer == nil else { return }
         decayTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pruneStaleState() }
         }
@@ -312,6 +315,9 @@ final class ClaudeActivityMonitor: ObservableObject {
 
         default:
             break
+        }
+        if activity != .walking || !subagents.isEmpty || statusInfo != nil || activePopup != nil {
+            ensureDecayTimer()
         }
     }
 
@@ -452,15 +458,21 @@ final class ClaudeActivityMonitor: ObservableObject {
         let now = Date()
         subagents.removeAll { now.timeIntervalSince($0.spawnedAt) > 600 }
 
-        guard now.timeIntervalSince(lastEventDate) > 45 else { return }
-        switch activity {
-        case .coding, .reading, .thinking, .delegating:
-            if subagents.isEmpty {
-                activity = .walking
-                clearStatus()
+        if now.timeIntervalSince(lastEventDate) > 45 {
+            switch activity {
+            case .coding, .reading, .thinking, .delegating:
+                if subagents.isEmpty {
+                    activity = .walking
+                    clearStatus()
+                }
+            case .idle, .walking, .asking, .parachuting, .celebrating, .hanging, .sitting, .angry, .sweating, .lowBattery, .sleeping, .petting, .dizzy, .focusing, .shooting, .dancing:
+                break
             }
-        case .idle, .walking, .asking, .parachuting, .celebrating, .hanging, .sitting, .angry, .sweating, .lowBattery, .sleeping, .petting, .dizzy, .focusing, .shooting, .dancing:
-            break
+        }
+
+        if subagents.isEmpty && activity == .walking && statusInfo == nil && activePopup == nil {
+            decayTimer?.invalidate()
+            decayTimer = nil
         }
     }
 

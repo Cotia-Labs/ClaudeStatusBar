@@ -204,7 +204,8 @@ enum ActiveWindowTracker {
     ]
 
     static func allVisibleWindows() -> [WindowTarget] {
-        guard let primaryScreen = NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first,
+        let screens = NSScreen.screens
+        guard let primaryScreen = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first,
               let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
@@ -214,53 +215,64 @@ enum ActiveWindowTracker {
         var results: [WindowTarget] = []
 
         for entry in rawList {
-            let layer = entry[kCGWindowLayer as String] as? Int ?? -1
-            guard layer == 0 else { continue }
-
-            let pid = entry[kCGWindowOwnerPID as String] as? pid_t ?? 0
-            guard pid > 0, pid != ownPID else { continue }
-
-            let alpha = entry[kCGWindowAlpha as String] as? Double ?? 1.0
-            guard alpha > 0.05 else { continue }
-
-            let ownerName = entry[kCGWindowOwnerName as String] as? String ?? "App"
-            guard !excludedOwners.contains(ownerName) else { continue }
-
-            guard let windowID = entry[kCGWindowNumber as String] as? CGWindowID,
-                  let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat],
-                  let cgX = bounds["X"],
-                  let cgY = bounds["Y"],
-                  let cgW = bounds["Width"],
-                  let cgH = bounds["Height"],
-                  cgW >= 260, cgH >= 160 else {
-                continue
+            if let target = parseWindowTarget(from: entry, primaryHeight: primaryHeight, ownPID: ownPID, screens: screens) {
+                results.append(target)
             }
-
-            let bottomY = primaryHeight - (cgY + cgH)
-            let rect = NSRect(x: cgX, y: bottomY, width: cgW, height: cgH)
-            let center = NSPoint(x: rect.midX, y: rect.midY)
-            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
-                ?? NSScreen.screens.first(where: { $0.frame.intersects(rect) }) else {
-                continue
-            }
-
-            // Ignora apenas espaços em tela cheia nativa (quando a barra de menus está recolhida).
-            let menuBarHiddenOnScreen = abs(screen.visibleFrame.maxY - screen.frame.maxY) < 2
-            let coversEntireScreen = rect.height >= screen.frame.height - 2 && rect.width >= screen.frame.width - 2
-            if menuBarHiddenOnScreen && coversEntireScreen {
-                continue
-            }
-
-            results.append(WindowTarget(
-                windowID: windowID,
-                pid: pid,
-                appName: ownerName,
-                frame: rect,
-                screen: screen
-            ))
         }
 
         return results
+    }
+
+    private static func parseWindowTarget(
+        from entry: [String: Any],
+        primaryHeight: CGFloat,
+        ownPID: pid_t,
+        screens: [NSScreen]
+    ) -> WindowTarget? {
+        let layer = entry[kCGWindowLayer as String] as? Int ?? -1
+        guard layer == 0 else { return nil }
+
+        let pid = entry[kCGWindowOwnerPID as String] as? pid_t ?? 0
+        guard pid > 0, pid != ownPID else { return nil }
+
+        let alpha = entry[kCGWindowAlpha as String] as? Double ?? 1.0
+        guard alpha > 0.05 else { return nil }
+
+        let ownerName = entry[kCGWindowOwnerName as String] as? String ?? "App"
+        guard !excludedOwners.contains(ownerName) else { return nil }
+
+        guard let windowID = entry[kCGWindowNumber as String] as? CGWindowID,
+              let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat],
+              let cgX = bounds["X"],
+              let cgY = bounds["Y"],
+              let cgW = bounds["Width"],
+              let cgH = bounds["Height"],
+              cgW >= 260, cgH >= 160 else {
+            return nil
+        }
+
+        let bottomY = primaryHeight - (cgY + cgH)
+        let rect = NSRect(x: cgX, y: bottomY, width: cgW, height: cgH)
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        guard let screen = screens.first(where: { $0.frame.contains(center) })
+            ?? screens.first(where: { $0.frame.intersects(rect) }) else {
+            return nil
+        }
+
+        // Ignora apenas espaços em tela cheia nativa (quando a barra de menus está recolhida).
+        let menuBarHiddenOnScreen = abs(screen.visibleFrame.maxY - screen.frame.maxY) < 2
+        let coversEntireScreen = rect.height >= screen.frame.height - 2 && rect.width >= screen.frame.width - 2
+        if menuBarHiddenOnScreen && coversEntireScreen {
+            return nil
+        }
+
+        return WindowTarget(
+            windowID: windowID,
+            pid: pid,
+            appName: ownerName,
+            frame: rect,
+            screen: screen
+        )
     }
 
     static func frontmostWindow(preferredScreen: NSScreen? = nil) -> WindowTarget? {
@@ -286,7 +298,21 @@ enum ActiveWindowTracker {
     }
 
     static func window(withID id: CGWindowID) -> WindowTarget? {
-        allVisibleWindows().first { $0.windowID == id }
+        let screens = NSScreen.screens
+        guard let primaryScreen = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first,
+              let rawList = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
+              let entry = rawList.first else {
+            return nil
+        }
+        if let isOnScreen = entry[kCGWindowIsOnscreen as String] as? Bool, !isOnScreen {
+            return nil
+        }
+        return parseWindowTarget(
+            from: entry,
+            primaryHeight: primaryScreen.frame.height,
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            screens: screens
+        )
     }
 
     static func windowUnderTopEdge(point: NSPoint) -> WindowTarget? {

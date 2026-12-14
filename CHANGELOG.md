@@ -5,6 +5,18 @@ versionamento conforme [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [1.9.2] — 2026-12-14
+
+### Otimizado
+
+- **Redução drástica de CPU em repouso (de ~9,9% para ~0,0%).**
+  - Desabilitado o recálculo contínuo de Auto Layout (`sizingOptions = []`) nos `NSHostingView` dos overlays de frame fixo (`SideDockOverlay`, `NotchOverlay`, `DesktopPetOverlay`) e pausados os ícones do rail/notch (`ClaudeMascot`, `AntigravityIcon`) quando em repouso.
+  - Rastreamento de janelas em `ActiveWindowTracker` otimizado para consultar apenas a janela acoplada (`.optionIncludingWindow`), guiado por notificação de troca de app (`NSWorkspace.didActivateApplicationNotification`) em vez de varreduras duplas frequentes.
+  - Renderização `Canvas` otimizada com agrupamento por opacidade + `.drawingGroup()` em `DotMatrixBackground`, paths pré-computados em `ClaudeMascot`, batching de pixels por cor e taxa de quadros adaptativa em `PixelMascotSprite` (`1.0s` em repouso, respeitando Low Power Mode).
+  - Física do mascote com cadência adaptativa (`1/24s` em movimento, `0.50s` parado, `1.0s` em janela acoplada) e throttle de eventos `mouseMoved`.
+  - Telemetria detalhada do Mac (`MemoryMonitor`) sob demanda (`beginDetailedView`/`endDetailedView`), eliminando spawns de `/bin/ps`, disco e rede quando popover/callout/notch estão fechados.
+  - Liberação imediata de `contentViewController` ao fechar Popover, Callout, Estúdio do Mascote e Lembretes, além de remoção de timers ociosos em `MascotReminderStore` e `ClaudeActivityMonitor`.
+
 ## [1.7.0] — 2026-12-10
 
 ### Adicionado

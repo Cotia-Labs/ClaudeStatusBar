@@ -353,10 +353,24 @@ struct PixelMascotSprite: View {
     private static let bodyLeft = 11
     private static let bodyTop = 12
 
+    private var frameInterval: TimeInterval {
+        let base: TimeInterval
+        switch activity {
+        case .walking, .shooting, .dancing, .celebrating, .parachuting, .dizzy, .angry, .coding, .delegating, .petting:
+            base = 0.16
+        case .thinking, .reading, .asking, .sweating, .hanging:
+            base = 0.28
+        case .idle, .sitting, .sleeping, .focusing, .lowBattery:
+            base = 1.0
+        }
+        return ProcessInfo.processInfo.isLowPowerModeEnabled ? min(1.2, base * 2) : base
+    }
+
     var body: some View {
         if animated && !Preferences.reduceMotion {
-            TimelineView(.periodic(from: .now, by: 0.14)) { context in
-                let tick = abs(Int(context.date.timeIntervalSinceReferenceDate / 0.14))
+            let interval = frameInterval
+            TimelineView(.periodic(from: .now, by: interval)) { context in
+                let tick = abs(Int(context.date.timeIntervalSinceReferenceDate / interval))
                 render(tick: tick)
             }
         } else {
@@ -396,13 +410,28 @@ struct PixelMascotSprite: View {
                 ctx.scaleBy(x: -1, y: 1)
             }
 
+            var pendingColor: Color?
+            var pendingPath = Path()
+
+            func flush() {
+                if let c = pendingColor, !pendingPath.isEmpty {
+                    ctx.fill(pendingPath, with: .color(c))
+                }
+                pendingColor = nil
+                pendingPath = Path()
+            }
+
             func px(_ col: Int, _ row: Int, _ w: Int = 1, _ h: Int = 1, _ color: Color, bob: Bool = true) {
                 let dy = bob ? yBob * p : 0
                 let rect = CGRect(x: CGFloat(col) * p,
                                   y: CGFloat(row) * p + dy,
                                   width: CGFloat(w) * p,
                                   height: CGFloat(h) * p)
-                ctx.fill(Path(rect), with: .color(color))
+                if pendingColor != color {
+                    flush()
+                    pendingColor = color
+                }
+                pendingPath.addRect(rect)
             }
 
             let mainBody = appearance.bodyColor.color
@@ -458,6 +487,7 @@ struct PixelMascotSprite: View {
 
             // Props por atividade (café+laptop, frigideira, varinha, lupa, foguete)
             drawActivityProps(tick: tick, bx: bx, by: effectiveBy, px: px)
+            flush()
         }
         .frame(width: Self.gridCols * pixel, height: Self.gridRows * pixel)
     }
@@ -1533,8 +1563,8 @@ struct SubagentBotSprite: View {
 
     var body: some View {
         if animated && !Preferences.reduceMotion {
-            TimelineView(.periodic(from: .now, by: 0.16)) { context in
-                let tick = abs(Int(context.date.timeIntervalSinceReferenceDate / 0.16))
+            TimelineView(.periodic(from: .now, by: 0.24)) { context in
+                let tick = abs(Int(context.date.timeIntervalSinceReferenceDate / 0.24))
                 render(tick: tick)
             }
         } else {

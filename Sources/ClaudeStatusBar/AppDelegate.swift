@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var quickReminderBar: QuickReminderBarController!
     private var hotKeyManager: GlobalHotKeyManager!
     private var lastPopoverClose = Date.distantPast
+    private var popoverDetailedActive = false
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,24 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
-        let controller = NSHostingController(
-            rootView: UsagePanel(store: store,
-                                 memory: memory,
-                                 onRefresh: { [weak self] in self?.store.refresh(force: true) },
-                                 onOpenMenu: { [weak self] view in self?.showMenu(anchoredTo: view) },
-                                 onUpdate: { [weak self] in self?.store.actOnUpdate() })
-        )
-        // Let the controller report the SwiftUI size, and seed the popover with
-        // it: left at the default 320x320, AppKit positions the panel for that
-        // size and it ends up floating well below the menu bar.
-        controller.sizingOptions = [.preferredContentSize]
-
         popover = NSPopover()
         popover.behavior = .transient
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.delegate = self
-        popover.contentViewController = controller
-        popover.contentSize = controller.view.fittingSize
 
         notch = NotchOverlay(store: store,
                              memory: memory,
@@ -241,8 +228,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    private func makePopoverController() -> NSHostingController<UsagePanel> {
+        let controller = NSHostingController(
+            rootView: UsagePanel(store: store,
+                                 memory: memory,
+                                 onRefresh: { [weak self] in self?.store.refresh(force: true) },
+                                 onOpenMenu: { [weak self] view in self?.showMenu(anchoredTo: view) },
+                                 onUpdate: { [weak self] in self?.store.actOnUpdate() })
+        )
+        controller.sizingOptions = [.preferredContentSize]
+        return controller
+    }
+
     func popoverWillClose(_ notification: Notification) {
         lastPopoverClose = Date()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if popoverDetailedActive {
+            popoverDetailedActive = false
+            memory.endDetailedView()
+        }
+        popover.contentViewController = nil
     }
 
     private func togglePopover(anchoredTo anchor: NSView, preferredEdge: NSRectEdge = .minY) {
@@ -256,13 +263,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
-        if Preferences.showMemoryInNotch { memory.refresh() }
-        // The panel grows and shrinks (error box, extra windows), so the
-        // size has to be current before AppKit places it.
-        if let controller = popover.contentViewController {
-            controller.view.layoutSubtreeIfNeeded()
-            popover.contentSize = controller.view.fittingSize
+        if Preferences.showMemoryInNotch && !popoverDetailedActive {
+            popoverDetailedActive = true
+            memory.beginDetailedView()
         }
+        let controller = makePopoverController()
+        popover.contentViewController = controller
+        controller.view.layoutSubtreeIfNeeded()
+        popover.contentSize = controller.view.fittingSize
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: preferredEdge)
         popover.contentViewController?.view.window?.makeKey()
         NSApp.activate(ignoringOtherApps: true)
